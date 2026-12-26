@@ -122,6 +122,7 @@
   if (!params.has("canvas2d")) {
     try {
       renderer = glRenderer.createRenderer(sceneCanvas, { quality: INITIAL_QUALITY, cacheUploads: () => cachingHub });
+      window.BL.pictureRest.gpu = true;
     } catch (err) {
       console.warn("WebGL2 renderer failed, using Canvas 2D fallback", err);
       // A canvas that has held a WebGL context can never return a 2D one: replace the element.
