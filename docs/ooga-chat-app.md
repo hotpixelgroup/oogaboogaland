@@ -134,7 +134,9 @@ keeps its own draft. New messages jumps to the latest line when a message arrive
 **Online Oogas.** In The Commons, press the online count to see players grouped by location. People in hosted chats
 through the app appear under **Ooga Chat** as speakers or listeners. Anyone also on the island appears once, in
 their island location. Press the count again, choose **Back to messages** or press Escape to return to your draft.
-The roster clears if the connection drops. Messages and your draft stay in place while The Commons reconnects.
+While you wait for a place in a full chat, the online count still includes you.
+After a network drop, the roster clears and The Commons keeps your messages and draft while it reconnects.
+A new sign-in check after the session closes can clear that draft and reload the conversation.
 On a phone, stage controls and their confirmation dialogs remain available with the roster open.
 
 To change your display name, select your face in the top bar and edit **Display name** in **Your Ooga**.
