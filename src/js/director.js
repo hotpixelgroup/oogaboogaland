@@ -538,11 +538,20 @@
     $("reload-notice").querySelector("button").focus({ preventScroll: true });
     reportError(error);
   };
+  // Two places that share a hall, or keep each other's builders, swap in one task: what links them would close between.
+  const together = (next) => inHall(next) || !!active.keeps?.includes(next.id) && !!next.keeps?.includes(active.id);
   // Leaves the active scene. A device that does not keep the hub has no room for two places, so there the old one's
-  // caches and meshes go at once, before the next is built or entered; between games of one hall (`hall`), which share
-  // theirs, they go when the next has arrived.
-  const depart = (next, hall) => {
-    const leaving = active;
+  // caches and meshes go at once, before the next is built or entered, all but what the next shares: the island a scene
+  // plays over (`overIsland`) and the meshes the old one readied for it (`carries`). Between two that swap `together`
+  // they go when the next has arrived.
+  const depart = (next) => {
+    const leaving = active, early = !KEEP_HUB && !together(next);
+    if (early) {
+      live.clear();
+      leaving.carries?.(next.id, live);
+      const options = window.BL.caves.islandOptions();
+      if (next.overIsland && window.BL.terrain.hasIsland(options)) live.add(models.withScope(next.id, () => window.BL.terrain.island(options)).geometry);
+    }
     wakeAudio();
     agentPlay.stop(true);
     let left;
@@ -555,9 +564,9 @@
     if (DEBUG && left.targets) throw new Error(`${leaving.id}.leave left ${left.targets} input targets`);
     clearTweens();
     if (DEBUG && tweenCount()) throw new Error(`${tweenCount()} tweens survived clearTweens`);
-    if (!KEEP_HUB && !hall) {
+    if (early) {
       releaseCaches(leaving, next, null);
-      renderer.releaseUnused(new Set());
+      renderer.releaseUnused(live);
     }
     return leaving;
   };
@@ -566,7 +575,7 @@
   // holds black until the last slice, when `done` carries the transition on.
   // A first slice that finishes the enter (a kept hub resuming) completes in the same frame, as `enter` would.
   const swapScenes = (next, place, done, handoff = false) => {
-    const leaving = transition.departed || depart(next, handoff);
+    const leaving = transition.departed || depart(next);
     if (handoff || !next.enterSteps) {
       const t = transition;
       try { enter(next, place); }
@@ -626,9 +635,9 @@
     holdInput(true);
     t.ready = false;
     const buildCtx = { ...ctx, place, from: active.id, signal: t.controller.signal };
-    if (!KEEP_HUB && !inHall(next)) {
+    if (!KEEP_HUB && !together(next)) {
       try {
-        t.departed = depart(next, false);
+        t.departed = depart(next);
         active = null;
         t.entering = true;
       } catch (error) { entryFailed(t, error); return false; }

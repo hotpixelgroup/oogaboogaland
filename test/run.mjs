@@ -36248,6 +36248,35 @@ scene("hub", { label: "old place first", query: "character=portlandhodl&hubcache
   record("island on a phone: the visit and its meshes are gone before the next place is built", result.arrived && result.back && result.from === "hub" && !result.build.visit && result.build.nodes === 0 && result.build.records === 0, JSON.stringify(result));
   record("island on a phone: a place that fails to build after the old one has gone offers Reload", result.offered && result.errors.join() === "held back", JSON.stringify(result));
 } }] });
+scene("hub", { label: "old place hands on", query: "character=portlandhodl&hubcache=release", opts: PHONE_SIZE, steps: [{ name: "Old place hands on what the next shares", why: "regression: letting the old place go before the next was built threw away the island Drop and Orbit play over and the Factory's meshes, so each trip made them again, and the director's own list still held every mesh of the old place", run: async b => {
+  const result = await b.evaluate(`(async () => {
+    const B = __ooga, R = B.renderer, options = BL.caves.islandOptions(), seen = {}, swept = R.releaseUnused, saved = {};
+    let live = null;
+    R.releaseUnused = (set) => { if (set.size) live ||= set; return swept(set); };
+    const watch = (id, look) => { const scene = BL.scenes[id], steps = saved[id] = scene.buildSteps; scene.buildSteps = (ctx) => { look(ctx.world); scene.buildSteps = steps; delete saved[id]; return steps(ctx); }; };
+    const go = async (id) => { B.go(id); const end = performance.now() + 30000; while ((B.scene !== id || B.transitioning) && performance.now() < end) await new Promise(r => setTimeout(r, 50)); if (B.scene !== id) throw new Error("no " + id); };
+    const ready = (kept) => kept ? [...kept].filter(g => R.geometryReady(g)).length : 0;
+    try {
+      const home = BL.terrain.island(options);
+      await go("lab");
+      watch("hub", () => { seen.listed = live.size; });
+      await go("hub");
+      const again = BL.terrain.island(options);
+      seen.labLetsGo = again !== home;
+      await go("drop"); seen.dropAdopts = BL.terrain.island(options) === again;
+      await go("hub"); seen.hubAdopts = BL.terrain.island(options) === again;
+      await go("factory");
+      watch("hub", (world) => { seen.hallKept = ready(world.factoryKeep); });
+      await go("hub");
+      watch("factory", (world) => { seen.hallBack = ready(world.factoryKeep); });
+      await go("factory");
+    } finally { R.releaseUnused = swept; for (const id in saved) BL.scenes[id].buildSteps = saved[id]; }
+    return seen;
+  })()`);
+  record("island on a phone: Drop plays over the island it left and the island takes it back, while a place that shares none of it lets it go", result.dropAdopts && result.hubAdopts && result.labLetsGo, JSON.stringify(result));
+  record("island on a phone: the Factory's meshes stay on the GPU both ways through its shield", result.hallKept > 0 && result.hallBack > 0, JSON.stringify(result));
+  record("island on a phone: the director's own list lets go of the old place's meshes before the next is built", result.listed === 0, JSON.stringify(result));
+} }] });
 scene("hub", { label: "entry failure", query: "hubcache=release", steps: [{ name: "hub entry failure", why: "regression: entry errors before or after the first yield left input held with no way to recover", run: async (b) => {
   await hubEntryFailure(b, "later");
   await hubEntryFailure(b, "first");
@@ -41779,6 +41808,8 @@ const deepBridgeWait = { name: "deep bridge wait", why: "regression: released hu
 } };
 scene("deep", { label: "deep release return", query: "character=portlandhodl&pos=0&hubcache=release&terrainworker=0", steps: [trip("deep"), deepBridgeWait] });
 scene("keep", { opts: { hosted: true, sampleAdvance: true }, query: `wip=keep&character=${KEEP_OOGA}&castle=1`, steps: [keepWalking, keepFrames, keepFud, keepFudLobby, keepLink, keepPieces, trip("keep", null, "bifrost")] });
+// A phone lets the old place go before it builds the next, but never between the yard and the halls, whose link would close.
+scene("keep", { label: "keep link on a phone", opts: { hosted: true, sampleAdvance: true }, query: `wip=keep&character=${KEEP_OOGA}&castle=1&hubcache=release`, steps: [keepLink] });
 // The halls step out to the yard, their own neighbour, so the kept island's own changes stay out of the reading.
 // A FUD Island run by a party of one, which the page holds itself where there is no backend (keep-fud-run.js `solo`,
 // the server's own rules): its enemies are brought down through the run's own blows (`sweep`).
