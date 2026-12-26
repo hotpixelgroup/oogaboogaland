@@ -14321,6 +14321,13 @@
     get warming() { return factoryWalk.warming || !!arcadeMouth?.entrance.warming || !!headquarters?.denSites?.some((site) => site.warming) || !!headquarters?.mainRooms?.warming || !!labDoor?.entrance.warming; },
     // The Lightning Factory's builders stay warm while the island runs, since its shield walks straight in.
     keeps: ["factory", "arcade"],
+    overIsland: true,
+    // The hall's meshes, from its last visit or readied behind the shield, stay on the GPU while it is walked into.
+    carries: (id, set) => {
+      if (id !== "factory") return;
+      for (const geometry of factoryWarm) set.add(geometry);
+      if (world.factoryKeep) for (const geometry of world.factoryKeep) set.add(geometry);
+    },
     root: null, camera: null, input: null, debug: null,
     broadcast: {
       ready: () => !!pilot?.player && pilot.player === mainlandBody && !playerCaveIndex && !cameraCaveIndex && !cloudPlaying() && !clankerPlay.active &&
