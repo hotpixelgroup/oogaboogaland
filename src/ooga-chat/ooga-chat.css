@@ -325,7 +325,8 @@ body {
 .oc-pending p { margin: 0; color: rgba(243, 239, 228, 0.7); }
 
 .oc-online:not([hidden]) { display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 10px; }
-.oc-online:not([hidden]) ~ :not(.account) { display: none; }
+/* The compact stage footer and its confirmations also live here. Only replace the conversation. */
+.oc-online:not([hidden]) ~ :is(.oc-scope, .chat-log, .oc-latest, .chat-status, .chat-announcement, .chat-form) { display: none; }
 .oc-online-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .oc-online-head h3 { margin: 0; font-size: 14px; }
 .oc-online-back { padding: 6px 0; border: 0; background: none; color: var(--ui-on-text); font: 500 12px var(--ui-font); cursor: pointer; }

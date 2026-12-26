@@ -217,17 +217,25 @@
     else list.scrollTop = 0;
     (app ? app.head : list).focus({ preventScroll: true });
   });
-  const clear = () => {
+  // Hosted chat names belong to the socket. Only the public island rows survive a zone handoff.
+  const clear = (moving) => {
+    for (const row of listenerRows.values()) row.li.remove();
+    listenerRows.clear();
+    appOrder.length = order.length = chatOrder.length = 0;
+    more.remove();
+    for (const row of chatRows.values()) row.li.remove();
+    chatRows.clear();
+    if (moving) {
+      for (const key of ["ooga-chat", IN_CHATS]) {
+        groups.get(key)?.section.remove();
+        groups.delete(key);
+      }
+      return;
+    }
     for (const row of rows.values()) row.li.remove();
     rows.clear();
     for (const row of cloudRows.values()) row.li.remove();
     cloudRows.clear();
-    for (const row of listenerRows.values()) row.li.remove();
-    listenerRows.clear();
-    appOrder.length = order.length = 0;
-    more.remove();
-    for (const row of chatRows.values()) row.li.remove();
-    chatRows.clear();
     selfRow.li.remove();
     for (const group of groups.values()) group.section.remove();
     groups.clear();
@@ -428,13 +436,13 @@
 
   // Who is in the room and where: rows placed by group and name, groups by the visitor's own first, then heading.
   const render = () => {
+    const s = net.state, live = s.room === "live" && !!s.me;
+    if (!live) clear(s.changingZone && s.me);
     if (!showing) {
-      if (!net.state.me) clear();
-      if (!net.state.changingZone) list.inert = false;
+      if (!s.changingZone) list.inert = false;
       stale = true;
       return;
     }
-    const s = net.state, live = s.room === "live" && !!s.me;
     // Leave the last painted public rows in place while changing sockets.
     // Never use them for actions or repopulate the new Room from them.
     if (s.changingZone && s.me) {
@@ -471,7 +479,6 @@
     if (count.textContent !== chip) count.textContent = chip;
     count.dataset.tone = live ? "live" : "idle";
     count.disabled = !live;
-    if (!s.me) { clear(); return; }
     if (!live) return;
     pass++;
     order.length = 0;

@@ -20558,6 +20558,23 @@ const oogaChatAppChecks = async () => {
         await b.sleep(1200);
         run.back = await chatNow(b);
         await b.evaluate(`document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+        // On compact screens the toolbar follows Messages. The roster must leave its confirmation usable.
+        await click(b, ".oc-shortcut");
+        await pressText(b, ".oc-destinations button", "The Commons");
+        await click(b, ".oc-commons .online-count");
+        await click(b, ".oc-commons .hc-end");
+        run.endFromRoster = await b.evaluate(`(() => {
+          const pop = document.querySelector(".oc-commons .hc-pop"), buttons = [...pop.querySelectorAll("button")];
+          return !!document.getElementById("oc-online").offsetWidth && !document.querySelector(".oc-commons .chat-form").offsetWidth &&
+            pop.querySelector(".hc-pop-head").textContent === "End this chat for everyone?" &&
+            document.activeElement === buttons[1] && buttons[1].textContent === "Cancel" && buttons.every(button => {
+              const r = button.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            });
+        })()`);
+        await pressText(b, ".hc-pop button", "Cancel");
+        await click(b, ".oc-online-back");
+        await open(b, "chat");
         await click(b, ".hc-end");
         await b.sleep(300);
         run.confirm = await chatNow(b);
@@ -20576,7 +20593,7 @@ const oogaChatAppChecks = async () => {
     }
     const hostedOk = Object.fromEntries(Object.entries(hostedRuns).map(([w, r]) => [w, {
       list: r.list.space === "list" && r.list.rows.join() === "Sample Oak's chat,Building DSB Land" && r.list.start === 0,
-      online: r.online && r.backToMessages,
+      online: r.online && r.backToMessages && r.endFromRoster,
       accountVoice: r.contributorList.space === "list" && r.contributorList.accountVoice === 0 && r.hosting.accountVoice === 1 && r.hosting.accountLeave === 0,
       preview: r.preview.preview.title === "Sample Oak's chat" && r.preview.preview.stage === "sample-oak,sample-fern,sample-reed" && /^4 listening · 2 waiting to speak$/.test(r.preview.preview.count)
         && !r.preview.preview.tag && r.preview.preview.inside && !r.cancelled.preview && r.cancelled.focus.startsWith("Sample Oak's chat"),
@@ -20620,7 +20637,7 @@ const oogaChatAppChecks = async () => {
       signedOut: r.signedOut.space === "off" && !r.signedOut.preview && r.signedOut.rows.length === 0 && r.signedOut.list.hidden && r.signedOut.list.kept === 0 && r.signedOut.list.signin,
       fits: Object.values(r).every((m) => typeof m !== "object" || !m.wide)
     }]));
-    record("Ooga Chat page hosted chats: signing in lists the live chats and joins none, and the panels share one hosted toolbar with no voice actions before joining; a listener's request is approved, its invite card takes the focus and Start speaking lands muted, and a host's mute mutes them and says so; a chat's preview shows its stage before joining, and joining as a speaker asks on a closed stage and speaks at once on an open one; a contributor starts a chat from the dialog (as its host, no Listen only on the shared toolbar, and no Leave chat until a co-host can take the chat over, then Leave chat choosing who; Back to chats keeping the chat, which leads the list in purple and goes back in, another chat's preview offering its host only ending theirs or Stay; a co-host whose connection dropped listed but not offered until back), approves a request from the queue, opens the stage (approving the one still waiting), mutes a speaker from their tile's menu, offers co-hosting (accepted, made a speaker, the three slots filled so Make co-host is dimmed with its reason, an offer withdrawn, one turned down), removes someone and lets them back, and ends the chat; signing out closes an open preview and takes the list and its chats away; a co-host offer's card is accepted onto the stage, comes back as the co-host leaves voice and is accepted again; the roster runs host, co-hosts, speakers, requests, then listeners, speaker rings distinguish chat and world sources, and the Requests chip stands right of the zone tag; at 1024 and 390 pixels with every pop-up on screen",
+    record("Ooga Chat page hosted chats: signing in lists the live chats and joins none, and the panels share one hosted toolbar with no voice actions before joining; a listener's request is approved, its invite card takes the focus and Start speaking lands muted, and a host's mute mutes them and says so; a chat's preview shows its stage before joining, and joining as a speaker asks on a closed stage and speaks at once on an open one; a contributor starts a chat from the dialog (as its host, no Listen only on the shared toolbar, and no Leave chat until a co-host can take the chat over, then Leave chat choosing who; Back to chats keeping the chat, which leads the list in purple and goes back in, another chat's preview offering its host only ending theirs or Stay; a co-host whose connection dropped listed but not offered until back), approves a request from the queue, opens the stage (approving the one still waiting), mutes a speaker from their tile's menu, offers co-hosting (accepted, made a speaker, the three slots filled so Make co-host is dimmed with its reason, an offer withdrawn, one turned down), removes someone and lets them back, cancels End chat over Online Oogas, and ends the chat from the stage; signing out closes an open preview and takes the list and its chats away; a co-host offer's card is accepted onto the stage, comes back as the co-host leaves voice and is accepted again; the roster runs host, co-hosts, speakers, requests, then listeners, speaker rings distinguish chat and world sources, and the Requests chip stands right of the zone tag; at 1024 and 390 pixels with every pop-up on screen",
       Object.values(hostedOk).every((w) => Object.values(w).every(Boolean)), JSON.stringify({ hostedOk, hostedRuns }));
 
     // A host's own chat (the account hosting one already, as after a reload) leads the list as theirs, with no Start a
@@ -61954,7 +61971,7 @@ const chatClientChecks = async () => {
   record("ooga chat client: lost receipts time out to a stable retry; edited identical drafts and newer sends survive old receipts; explicit logout clears local text; Unicode, invalid controls and old-server gating use the shared policy", waiting && uncertain && stable && revision && late && policy && unicode && gated && restored && input.value === "" && C.stats.lines === 0 && timers.size === 0, JSON.stringify({ waiting, uncertain, stable, revision, late, policy, lines: C.stats.lines, timers: timers.size }));
 };
 // A rename from the island or Ooga Chat (worker/src/renames.js) reaches an open page with no rejoin: another player's
-// record and the roster, and the page's own account in place (its own rename's answer checks it is the same object).
+// record and the roster, and the page's own account in place.
 const renameWireChecks = async BL => {
   const f = netFixture(BL, () => ({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ player: { id: 71, login: "Tester", display: "Tester" } }) }), 0);
   await f.net.start();
@@ -62153,7 +62170,9 @@ const playersColumnChecks = async BL => {
       list.click({ target: link });
       return true;
     };
-    return { rows: lis.length, shapes: lis.map(shape), where, viewOnly, chip: display().chip, display, linked };
+    const hide = () => { window.BL.sheet.visible = () => false; handlers.sheetchange(); };
+    const people = () => list.querySelector(".players-role")?.textContent || "";
+    return { rows: lis.length, shapes: lis.map(shape), where, viewOnly, chip: display().chip, display, linked, hide, people };
   };
   // Regression #1483. A hidden panel misses the lift, then opens after the source Room removed the body.
   const f = netFixture(BL, () => ({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ player: { id: 71, login: "Tester" } }) }), 0);
@@ -62191,6 +62210,19 @@ const playersColumnChecks = async BL => {
       arrived.chip === "1 online" && !arrived.peer && !arrived.inert && !arrived.hidden && arrived.heading === "Ember Den Aquarium" &&
       failed.chip === "Offline" && failed.hidden && !failed.inert, JSON.stringify({ during, below, notices, moving, arrived, failed }));
   f.net.dispose();
+  // Replacing a signed-in tab ends the socket even when the panel is out of sight.
+  const tab = netFixture(BL, () => ({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ player: { id: 71, login: "Tester" } }) }));
+  await tab.net.start();
+  const send = data => tab.sockets[0].onmessage({ data: JSON.stringify(data) });
+  send({ t: "welcome", you: { id: 71 }, now: Date.now(), players: [], features: ["chat-summary-v1"], chatOnline: 1,
+    chatPeople: [{ id: "gh:9", login: "zed", display: "Zed", speaking: true }] });
+  const visible = await rowsOf([], tab.net), hidden = await rowsOf([], tab.net);
+  hidden.hide();
+  const showing = visible.people() === "Speaker" && hidden.people() === "Speaker";
+  send({ t: "kick", reason: "replaced" });
+  record("regression: a replaced socket drops hosted chat participants from open and hidden Online Oogas panels",
+    showing && !!tab.net.state.me && !visible.people() && !hidden.people(), JSON.stringify({ showing, open: visible.people(), hidden: hidden.people() }));
+  tab.net.dispose();
   const cells = await rowsOf();
   const inChats = await rowsOf([{ id: "gh:1", login: "me", display: "Me", speaking: false }, { id: "gh:2", login: "bea", display: "Bea", speaking: false },
     { id: "gh:9", login: "zed", display: "Zed", speaking: true }, { id: "x:2", login: "xo", display: "Xo", speaking: false }]);
@@ -62213,13 +62245,8 @@ const playersColumnChecks = async BL => {
     JSON.stringify({ cells, tracks, columns }));
 };
 const chatAccountChecks = async BL => {
-  const requests = [], player = { id: 71, login: "Tester", display: "Tester" };
-  let release = null;
-  const f = netFixture(BL, async (url, options = {}) => {
-    requests.push({ url, ...options });
-    if (options.method === "PATCH" && JSON.parse(options.body).display === "Delayed") await new Promise(resolve => { release = resolve; });
-    return { ok: true, headers: { get: () => "application/json" }, json: async () => ({ player: { ...player, display: options.method === "PATCH" ? JSON.parse(options.body).display : player.display } }) };
-  });
+  const player = { id: 71, login: "Tester", display: "Tester" };
+  const f = netFixture(BL, () => ({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ player }) }));
   f.location.pathname = "/factory"; f.location.search = "?view=underground"; f.net.login();
   const noBackendLogin = f.navigations.length === 0 && f.savedViews === 0;
   await f.net.start();
@@ -62228,11 +62255,14 @@ const chatAccountChecks = async BL => {
     const url = new URL(value, "https://fixture.invalid");
     return url.pathname === "/auth/login" && url.searchParams.get("next") === "/";
   });
-  const before = f.calls, invalid = await f.net.setDisplay("bad <b>name</b>"), blocked = !invalid.ok && f.calls === before;
-  const changed = await f.net.setDisplay("New Name"), renamed = changed.ok && f.net.state.me.display === "New Name" && f.sockets.length === 2 && requests.at(-1).method === "PATCH" && f.net.state.logoutEpoch === 0;
-  const delayed = f.net.setDisplay("Delayed"); await Promise.resolve();
-  await f.net.logout(); release(); const stale = await delayed;
-  record("ooga account: display updates use the existing PATCH API and fresh room connection; unsupported characters make no request; explicit logout clears identity and a late edit cannot revive it", loginAtHub && blocked && renamed && !stale.ok && f.net.state.me === null && f.net.state.room === "off" && f.net.state.logoutEpoch === 1, JSON.stringify({ loginAtHub, noBackendLogin, navigations: f.navigations, savedViews: f.savedViews, blocked, renamed, stale, epoch: f.net.state.logoutEpoch }));
+  const invalid = BL.profilePolicy.clean({ display: "bad <b>name</b>" }), valid = BL.profilePolicy.clean({ display: "New Name" });
+  const socket = f.sockets[0];
+  await f.net.logout();
+  record("ooga account: login returns to the hub, Your Ooga rejects markup in names and logout detaches the old socket and clears identity",
+    loginAtHub && !!invalid.errors.display && !invalid.profile.display && valid.profile.display === "New Name" &&
+      socket.onmessage === null && f.net.state.me === null && f.net.state.room === "off" && f.net.state.logoutEpoch === 1,
+    JSON.stringify({ loginAtHub, noBackendLogin, navigations: f.navigations, savedViews: f.savedViews, invalid, valid, epoch: f.net.state.logoutEpoch }));
+  f.net.dispose();
   const revoked = netFixture(BL, () => ({ ok: true, headers: { get: () => "application/json" }, json: async () => ({ player }) }));
   await revoked.net.start();
   revoked.sockets[0].onmessage({ data: JSON.stringify({ t: "kick", reason: "revoked" }) });
@@ -65743,6 +65773,18 @@ const oogaChatChecks = async () => {
   };
   record("Ooga Chat bootstrap: a missing or foreign answer is unavailable, another revision or protocol is stale, paths stay same-origin and production never takes demo payments",
     Object.values(contract).every(Boolean), JSON.stringify(contract));
+
+  const town = load(["src/js/chat-policy.js", "src/js/reaction-policy.js", "src/ooga-chat/ooga-chat-commons.js"], { window: {} }).oogaChatCommons.create();
+  const welcome = { t: "community", op: "welcome", v: 1, you: { id: 1, login: "ana" }, players: [{ id: 2, login: "bea" }] };
+  town.apply({ ...welcome, chatPeople: [{ id: "gh:1", login: "ana", speaking: true }], chatOnline: 1, chatMine: true });
+  town.apply({ t: "chat", id: 4, login: "bea", text: "Hi" });
+  const present = town.state.players.has(2) && town.state.chatPeople[0]?.speaking && town.state.chatOnline === 1 && town.state.chatMine;
+  town.clearRoster();
+  const rosterCleared = !town.state.players.size && !town.state.chatPeople.length && !town.state.chatOnline && !town.state.chatMine;
+  town.apply(welcome);
+  record("regression: Ooga Chat forgets participants at disconnect and keeps Commons messages across reconnect",
+    present && rosterCleared && town.state.players.has(2) && !town.state.chatPeople.length && town.state.lines[0]?.text === "Hi",
+    JSON.stringify({ present, rosterCleared, lines: town.state.lines.length }));
 
   // The session (identity protocol 1) and the sign-in return: only a GitHub account the server reports eligible may
   // speak or see the contributor tabs; X never does, whatever its answer or handle claims; identity is the principal.

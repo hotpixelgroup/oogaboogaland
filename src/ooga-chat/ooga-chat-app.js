@@ -316,7 +316,10 @@
         else if (msg?.t === "duel") media.duel(msg);
         town.apply(msg);
       }, status(next) {
-        if (next !== "live") media.duel({ op: "lost" });
+        if (next !== "live") {
+          town.clearRoster();
+          media.duel({ op: "lost" });
+        }
         set({ commons: { status: next } });
         if (next === "signed-out") Promise.resolve(auth.check("retry")).finally(() => { membership = null; joinCommons(); });
       } });
