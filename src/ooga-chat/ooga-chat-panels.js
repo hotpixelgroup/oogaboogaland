@@ -110,8 +110,9 @@
   // `chatMine`), the member, who is online here in Ooga Chat even while in no chat and their Ooga not on the island (the
   // Room lists only the island's players, worker/src/room-commons.js), and the public conversation's Main Island
   // listeners where it still runs.
-  const onlineCount = (model, audience, inChat = false) => model.state.players.size + model.state.chatOnline
-    + (model.state.you && !model.state.players.has(model.state.you.id) && !inChat && !model.state.chatMine ? 1 : 0) + appListeners(model, audience).length;
+  // Choosing a room can leave the member waiting for a place. Only the Room knows when it has counted them.
+  const onlineCount = (model, audience) => model.state.players.size + model.state.chatOnline
+    + (model.state.you && !model.state.players.has(model.state.you.id) && !model.state.chatMine ? 1 : 0) + appListeners(model, audience).length;
   // Read-only presence from The Commons. Match the island's groups and order without giving app accounts a position.
   const paintOnline = (list, model, audience) => {
     const { players, you, chatPeople, chatOnline, chatMine } = model.state, Z = BL.zoneMap;
@@ -340,7 +341,7 @@
         if (chip.disabled) setOnline(false);
         else if (redraw) paintOnline(list, model, audience);
       }
-      const count = onlineCount(model, audience, !!state.room), key = `${socket}|${live}|${model.state.send}|${model.state.you?.login}|${count}`;
+      const count = onlineCount(model, audience), key = `${socket}|${live}|${model.state.send}|${model.state.you?.login}|${count}`;
       if (key === shown) return;
       shown = key;
       chip.textContent = live ? count + " online" : socket === "closed" ? "Closed" : "Offline";

@@ -12,7 +12,8 @@
 // listeners, a duplicate and a missing total, then a join, a rename, a gap the page must resync over and a leave, one
 // every 4 s), `empty`, `crowd` (300 listeners), `reconnecting` (drops after 6 s and comes back 3 s later to the same
 // list, as a quiet zone does), `reauth` (closed as signed out, 4401, after 6 s: the app checks the session and opens a
-// new feed), `full` and `none` (no audience address). Accounts and participants are named samples with no picture,
+// new feed), `full` (waiting for a place from the app alone) and `none` (no audience address).
+// Accounts and participants are named samples with no picture,
 // never real people.
 // `?voice=` picks how voice answers (`VOICES`, #654), through a fake broker (`media`) and fake WebRTC (`rtc`): no
 // microphone is ever opened and nothing is heard. `ok` (the default) pulls each speaker of the zone, and Join voice gets
@@ -787,7 +788,8 @@
         for (const room of rooms.values()) for (const p of room.cast) {
           if (p.via === "app") chatPeople.push({ id: p.id, login: p.login, display: p.display, speaking: p.role === "speaker" });
         }
-        message({ t: "community", v: 1, op: "welcome", epoch: 1, send: true, you, players: TOWN, links: links(),
+        const players = roster === "full" ? TOWN.filter(p => p.id !== you.id) : TOWN;
+        message({ t: "community", v: 1, op: "welcome", epoch: 1, send: true, you, players, links: links(),
           chatOnline: chatPeople.length, chatPeople, features: ["chat-unicode-v1", "commons-v1"] });
         message({ t: "chat-history", messages: HISTORY });
       });
