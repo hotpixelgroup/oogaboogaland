@@ -6,8 +6,8 @@
   "use strict";
   const BL = window.BL;
   const THUMB = 32, GAP_MS = 60, QUALITY = 0.94;
-  const copies = new WeakMap(), asleep = new WeakSet(), held = new WeakSet(), waking = new WeakMap(), queued = new Set();
-  let busy = false;
+  const copies = new WeakMap(), asleep = new WeakSet(), held = new WeakSet(), waking = new WeakMap(), refused = new WeakSet(), queued = new Set();
+  let busy = false, coding = null;
   const on = () => typeof createImageBitmap === "function" && !!BL.pokerMarble?.compact() && BL.pictureRest.gpu;
   const shrink = (canvas) => {
     const k = THUMB / Math.max(canvas.width, canvas.height), thumb = document.createElement("canvas");
@@ -23,16 +23,17 @@
     const next = queued.values().next();
     if (next.done) return;
     const { canvas, type } = next.value;
-    queued.delete(next.value); busy = true;
+    queued.delete(next.value); busy = true; coding = canvas;
     const done = () => window.setTimeout(() => { busy = false; pump(); }, GAP_MS);
     canvas.toBlob((blob) => {
+      coding = null;
       if (blob && !held.has(canvas)) { copies.set(canvas, { blob, width: canvas.width, height: canvas.height }); shrink(canvas); }
       done();
     }, type, QUALITY);
   };
   /** Puts a canvas nobody will paint again away. `clear`: some of it is see-through, so its copy is lossless. */
   const rest = (canvas, clear = false) => {
-    if (!on() || asleep.has(canvas) || held.has(canvas) || Math.max(canvas.width, canvas.height) <= THUMB * 4) return;
+    if (!on() || canvas === coding || asleep.has(canvas) || held.has(canvas) || Math.max(canvas.width, canvas.height) <= THUMB * 4) return;
     if (copies.has(canvas)) { shrink(canvas); return; }
     for (const entry of queued) if (entry.canvas === canvas) return;
     queued.add({ canvas, type: clear ? "image/png" : "image/jpeg" });
@@ -47,7 +48,11 @@
       canvas.width = copy.width; canvas.height = copy.height;
       canvas.getContext("2d").drawImage(bitmap, 0, 0);
       bitmap.close();
-      asleep.delete(canvas); waking.delete(canvas);
+      asleep.delete(canvas); refused.delete(canvas); waking.delete(canvas);
+      return canvas;
+    }).catch(() => {
+      // No memory to decode it now: the thumbnail stands in, and the next reader tries again.
+      refused.add(canvas); waking.delete(canvas);
       return canvas;
     });
     waking.set(canvas, waits);
@@ -58,9 +63,10 @@
   const free = (canvas, clear) => { held.delete(canvas); rest(canvas, clear); };
   /** Whether it has been put away before, so it may go again once its texture is up. */
   const known = (canvas) => copies.has(canvas);
-  /** Whether its pixels are away; `need` calls them back. */
+  /** Whether its pixels are away; `need` calls them back, and is told to draw the thumbnail once that has failed. */
   const resting = (canvas, need = false) => {
     if (!asleep.has(canvas)) return false;
+    if (need && refused.has(canvas)) return false;
     if (need) wake(canvas);
     return true;
   };

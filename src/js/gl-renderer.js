@@ -5696,7 +5696,6 @@ void main() {
       lost = false;
     };
     canvas.addEventListener("webglcontextlost", onLost);
-    if (BL.pictureRest) BL.pictureRest.gpu = true;
     canvas.addEventListener("webglcontextrestored", onRestored);
     // The canvas's CSS is absolute inset:0 at 100% x 100%: only a viewport change moves it, so the frame loop
     // never re-reads its client box (a layout probe there lands right after the scene's HUD writes).
@@ -5996,10 +5995,13 @@ void main() {
     };
     // The painting of a leaded window or of light laid on stone, mipmapped and never repainted once it is up.
     const uploadPainting = (rec, canvas) => {
+      // Until it has a texture of its own nothing of another surface's stays bound for it.
+      gl.bindTexture(gl.TEXTURE_2D, res.matrixTexture);
       const version = rec.geometry.imageSurface.version || 0;
       const share = rec.pictureShare = sharePicture(canvas);
       if (share) {
         rec.imageTexture = share.texture;
+        gl.bindTexture(gl.TEXTURE_2D, share.texture);
         rec.canvasWidth = canvas.width; rec.canvasHeight = canvas.height; rec.canvasVersion = version;
         return;
       }

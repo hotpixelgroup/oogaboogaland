@@ -628,7 +628,7 @@
     const reflection={...flower,glass:.16,fogPierce:0,fogKeep:false};
     if(flower.imageSurface){
       const {canvas,rect}=flower.imageSurface;
-      reflection.imageSurface={canvas,rect,owner:flower,smooth:true,mips:true,version:1,blend:"add",soft:true,cutout:true};
+      reflection.imageSurface={canvas,rect,owner:flower,smooth:true,mips:true,version:1,rests:true,blend:"add",soft:true,cutout:true};
     }
     const skyPrint=add(windowLight,reflection,to.x,to.y+.021,to.z);
     skyPrint.rotation.x=-Math.PI/2;skyPrint.scale.x=1.37;skyPrint.scale.y=1.84;

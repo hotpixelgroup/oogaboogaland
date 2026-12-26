@@ -4601,7 +4601,7 @@ const CARNIVAL = ["skee", "hoops", "shy", "claw", "hockey", "billiards", "darts"
 const DEFER_SCENES = [
   [/^poker/, ["poker"]], [/^glacier$/, ["poker", "keep", "keephalls"]], [/^dsb$/, ["dsb"]], [/^raid-scene$/, ["raid"]], [/^timechain|^lecture-|^party-radio$/, ["timechain"]],
   [/^hangar-scene$/, ["hangar"]], [/^keep-scene$/, ["keep", "keephalls", "bifrost"]], [/^bifrost-scene$/, ["bifrost", "hub"]], [/^cloud-hopper$/, ["arcade", "hub"]], [/^halloween/, ["arcade"]],
-  [/^deep-scene$/, ["deep"]], [/^cleanroom-scene$/, ["cleanroom"]], [/^arcade$/, ["arcade", ...CARNIVAL, ...RETRO]], [/^arcade-scene$/, ["arcade"]], [/^carnival-scene$/, [...CARNIVAL, ...RETRO]],
+  [/^deep-scene$/, ["deep"]], [/^cleanroom-scene$/, ["cleanroom"]], [/^arcade$/, ["arcade", "raid", ...CARNIVAL, ...RETRO]], [/^arcade-scene$/, ["arcade"]], [/^carnival-scene$/, [...CARNIVAL, ...RETRO]],
   [/^factory-scene$/, ["factory", "hangar"]], [/^race/, ["race"]], [/^orbit/, ["orbit"]], [/^mine/, ["mine"]], [/^drop/, ["drop"]], [/^block-(scene|viewer)$/, ["block"]],
   [/^terrain-cache$|^hq-den$|^hq-office$|^hq-bedroom$|^hq-hearth$|^hq-stone$|^chats-fixture$/, ["hub"]], [/^wardrobe$|^studio-scene$|^hat-archives$/, ["studio"]], [/^lab-wallpaper$/, ["lab"]], [/^character-preview$/, ["hub"]]
 ];
@@ -45900,7 +45900,12 @@ scene("poker", { label: "chapel pictures", query: "character=portlandhodl&room=l
     const whole = () => [...painted().keys()].every(source => !copies(source) || !sizes.has(source) || width(source) === sizes.get(source));
     await until(() => held() < 8);
     for (const source of painted().keys()) if (copies(source)) sizes.set(source, width(source));
-    const rested = { held: +held().toFixed(1), widths: widths() };
+    // A surface sharing a canvas that rests says so too, or it would send the thumbnail up over the picture.
+    const resters = new Set(), sharers = [];
+    const share = node => { const s = node.geometry?.imageSurface; if (s?.canvas) { sharers.push(s); if (s.rests) resters.add(s.canvas); } node.children.forEach(share); };
+    share(root);
+    const strays = sharers.filter(s => resters.has(s.canvas) && !s.rests && !s.glazing && !s.bakedLight).length;
+    const rested = { held: +held().toFixed(1), widths: widths(), resters: resters.size, strays };
     // One mesh of a shared painting leaves: the others keep it. The last one leaves: so does the texture.
     const [source, meshes] = [...painted()].find(([canvas, set]) => set.size > 1 && copies(canvas));
     const [gone, ...rest] = [...meshes].filter(mesh => R.geometryRecords().includes(mesh));
@@ -45917,7 +45922,55 @@ scene("poker", { label: "chapel pictures", query: "character=portlandhodl&room=l
   record("chapel on a phone: a painting several meshes show goes up once, stays for the last of them, and the city below comes at half size, before and after a lost context",
     result.first.settled && right(result.first) && result.kept === 1 && result.left === 0 && right(result.restored) && !result.error, JSON.stringify(result));
   record("chapel on a phone: a painting on the GPU gives up its canvas, and comes back whole after a lost context",
-    result.rested.held < 8 && result.again.held < 8 && result.rested.widths.at(-1) >= 1024 && result.again.whole && result.again.widths.at(-1) >= 1024, JSON.stringify(result.rested) + JSON.stringify(result.again));
+    result.rested.held < 8 && result.again.held < 8 && result.rested.resters > 0 && !result.rested.strays && result.rested.widths.at(-1) >= 1024 && result.again.whole && result.again.widths.at(-1) >= 1024, JSON.stringify(result.rested) + JSON.stringify(result.again));
+} }, { name: "Pictures put away come back", why: "regression: a canvas put away twice kept only its thumbnail, one failed decode kept the chapel's doors shut, and opening a profile put pictures away under Canvas 2D", run: async b => {
+  const result = await b.evaluate(`(async () => {
+    const P = BL.pictureRest, real = createImageBitmap, seen = {};
+    const until = async test => { for (let i = 0; i < 200 && !test(); i++) await new Promise(done => setTimeout(done, 50)); return !!test(); };
+    const paint = () => { const c = document.createElement("canvas"); c.width = c.height = 512; const x = c.getContext("2d"); x.fillStyle = "#c33"; x.fillRect(0, 0, 512, 512); return c; };
+    const twice = paint(), refused = paint();
+    // Asked again while its copy is being encoded, as a second surface showing it does.
+    twice.toBlob = function (...args) { HTMLCanvasElement.prototype.toBlob.apply(this, args); P.rest(this); };
+    P.rest(twice); P.rest(refused);
+    seen.asleep = await until(() => twice.width < 512 && refused.width < 512);
+    await new Promise(done => setTimeout(done, 600));
+    seen.twice = (await P.hold(twice)).width;
+    try {
+      window.createImageBitmap = () => Promise.reject(new Error("no memory"));
+      seen.refused = await P.hold(refused).then(c => c.width, () => "rejected");
+      seen.drawable = !P.resting(refused, true);
+    } finally { window.createImageBitmap = real; }
+    seen.later = await P.hold(refused).then(c => c.width, () => "rejected");
+    const spare = document.createElement("canvas"); spare.width = spare.height = 16;
+    seen.main = P.gpu; P.gpu = false;
+    const preview = BL.glRenderer.createRenderer(spare, { quality: "low" });
+    seen.preview = P.gpu; preview.dispose(); P.gpu = seen.main;
+    return seen;
+  })()`);
+  record("a picture put away twice comes back whole", result.asleep && result.twice === 512, JSON.stringify(result));
+  record("a picture whose decode is refused shows its thumbnail and comes back whole on a later read", result.refused < 512 && result.drawable && result.later === 512, JSON.stringify(result));
+  record("only the page's own renderer lets pictures be put away", result.main === true && result.preview === false, JSON.stringify(result));
+} }] });
+// ₿IFRÖST fetches DSB Land ahead of its window, so its script can run before its styles arrive.
+scene("hub", { label: "DSB styles", query: "character=portlandhodl", opts: { hosted: true }, steps: [{ name: "DSB Land waits for its styles", why: "regression: once DSB Land's script had run nothing waited for its stylesheet, so crossing early entered it without its layout", run: async b => {
+  const result = await b.evaluate(`(async () => {
+    const head = document.head, append = head.appendChild, D = BL.scenes.dsb, held = [], seen = {};
+    // The suite's hosted page keeps every style inline, where the site names a file for this group: name one, and answer for it.
+    BL.deferredStyles = { ...BL.deferredStyles, dsb: "/css/dsb.css" };
+    const end = performance.now() + 20000;
+    head.appendChild = function (el) { if (el.rel === "stylesheet") { held.push(el); return el; } return append.call(this, el); };
+    const loading = BL.deferred.load("dsb");
+    while (typeof D.enter !== "function" && performance.now() < end) await new Promise(done => setTimeout(done, 30));
+    seen.ran = typeof D.enter === "function"; seen.held = held.length;
+    const ready = D.prepare(null, {});
+    seen.waits = !!ready && await Promise.race([Promise.resolve(ready).then(() => false), new Promise(done => setTimeout(() => done(true), 300))]);
+    head.appendChild = append;
+    for (const el of held) el.onload();
+    await loading; await ready;
+    seen.after = await D.prepare(null, {});
+    return seen;
+  })()`);
+  record("DSB Land's entry waits for its stylesheet when only its script has arrived", result.ran && result.held === 1 && result.waits && result.after === null, JSON.stringify(result));
 } }] });
 // Pictures and visits a phone must not carry: each held tens of megabytes nobody was looking at.
 scene("poker", { label: "vault pictures", query: "character=portlandhodl", opts: PHONE_SIZE, steps: [{ name: "Vault pictures wait", why: "regression: every visit to Ember Den painted the vault's 21 block stacks and decoded the slot machines' sheets, 40 MB of canvases on a phone, for halls most visits never reach", run: async b => {
