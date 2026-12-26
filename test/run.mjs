@@ -20399,6 +20399,7 @@ const oogaChatAppChecks = async () => {
       const pop = q(".hc-pop"), r = pop && !pop.hidden ? pop.getBoundingClientRect() : null;
       return { space: q(".oc-chat").dataset.space, rows: shown(".hc-chat-row").map((e) => e.querySelector(".hc-chat-row-title").textContent), start: shown(".hc-chats-head .foot-primary").length,
         messages: shown('.oc-destinations [aria-pressed="true"]')[0]?.textContent,
+        waiting: q(".oc-chat .cloud-status")?.textContent.includes("This chat is full"),
         title: q(".hc-room-title")?.textContent || "", chip: shown(".hc-requests").map((e) => e.textContent).join(), foot: shown(".cloud-foot-actions > *").map((e) => e.textContent).join(),
         invite: shown(".hc-invite").length, focus: document.activeElement?.textContent || "", notice: q(".hc-chat-notice")?.textContent || "",
         ranks: [...document.querySelectorAll(".cloud-tile[data-rank]")].map((t) => t.dataset.rank).filter(Boolean).join(), asked: document.querySelectorAll('.cloud-tile[data-request="asked"]').length,
@@ -20511,6 +20512,22 @@ const oogaChatAppChecks = async () => {
         await click(b, ".hc-leave");
         await b.sleep(500);
         run.left = await chatNow(b);
+      } finally { b.close(); }
+      // A full chat keeps the room selected, but the visitor is still online only through The Commons.
+      b = await page(w, "state=contributor&roster=full&chats=on", "", new URL("/fixtureChatOak01", base).href);
+      try {
+        await waitFor(b, (s) => !!s.preview);
+        await pressText(b, "dialog.hc-preview button", "Join as listener");
+        const pending = await waitFor(b, (s) => s.waiting);
+        await open(b, "commons");
+        await pressText(b, ".oc-destinations button", "The Commons");
+        await click(b, ".oc-commons .online-count");
+        run.waiting = pending.waiting && await b.evaluate(`(() => {
+          const rows = [...document.querySelectorAll("#oc-online .players-rows li")];
+          const self = rows.filter(row => row.querySelector(".players-role").textContent === "You");
+          return self.length === 1 && self[0].closest("ul").getAttribute("aria-label") === "Ooga Chat" &&
+            document.querySelector(".oc-commons .online-count").textContent === rows.length + " online";
+        })()`);
       } finally { b.close(); }
       b = await page(w, "state=contributor&roster=mixed&chats=on");
       try {
@@ -20695,7 +20712,7 @@ const oogaChatAppChecks = async () => {
     }
     const hostedOk = Object.fromEntries(Object.entries(hostedRuns).map(([w, r]) => [w, {
       list: r.list.space === "list" && r.list.rows.join() === "Sample Oak's chat,Building DSB Land" && r.list.start === 0,
-      online: r.online && r.backToMessages && r.endFromRoster,
+      online: r.online && r.backToMessages && r.endFromRoster && r.waiting,
       accountVoice: r.contributorList.space === "list" && r.contributorList.accountVoice === 0 && r.hosting.accountVoice === 1 && r.hosting.accountLeave === 0,
       preview: r.preview.preview.title === "Sample Oak's chat" && r.preview.preview.stage === "sample-oak,sample-fern,sample-reed" && /^4 listening · 2 waiting to speak$/.test(r.preview.preview.count)
         && !r.preview.preview.tag && r.preview.preview.inside && !r.cancelled.preview && r.cancelled.focus.startsWith("Sample Oak's chat"),
@@ -20739,7 +20756,7 @@ const oogaChatAppChecks = async () => {
       signedOut: r.signedOut.space === "off" && !r.signedOut.preview && r.signedOut.rows.length === 0 && r.signedOut.list.hidden && r.signedOut.list.kept === 0 && r.signedOut.list.signin,
       fits: Object.values(r).every((m) => typeof m !== "object" || !m.wide)
     }]));
-    record("Ooga Chat page hosted chats: signing in lists the live chats and joins none, and the panels share one hosted toolbar with no voice actions before joining; a listener's request is approved, its invite card takes the focus and Start speaking lands muted, and a host's mute mutes them and says so; a chat's preview shows its stage before joining, and joining as a speaker asks on a closed stage and speaks at once on an open one; a contributor starts a chat from the dialog (as its host, no Listen only on the shared toolbar, and no Leave chat until a co-host can take the chat over, then Leave chat choosing who; Back to chats keeping the chat, which leads the list in purple and goes back in, another chat's preview offering its host only ending theirs or Stay; a co-host whose connection dropped listed but not offered until back), approves a request from the queue, opens the stage (approving the one still waiting), mutes a speaker from their tile's menu, offers co-hosting (accepted, made a speaker, the three slots filled so Make co-host is dimmed with its reason, an offer withdrawn, one turned down), removes someone and lets them back, cancels End chat over Online Oogas, and ends the chat from the stage; signing out closes an open preview and takes the list and its chats away; a co-host offer's card is accepted onto the stage, comes back as the co-host leaves voice and is accepted again; the roster runs host, co-hosts, speakers, requests, then listeners, speaker rings distinguish chat and world sources, and the Requests chip stands right of the zone tag; at 1024 and 390 pixels with every pop-up on screen",
+    record("Ooga Chat page hosted chats: signing in lists the live chats and joins none, an app-only visitor waiting for a full chat counts once in Online Oogas, and the panels share one hosted toolbar with no voice actions before joining; a listener's request is approved, its invite card takes the focus and Start speaking lands muted, and a host's mute mutes them and says so; a chat's preview shows its stage before joining, and joining as a speaker asks on a closed stage and speaks at once on an open one; a contributor starts a chat from the dialog (as its host, no Listen only on the shared toolbar, and no Leave chat until a co-host can take the chat over, then Leave chat choosing who; Back to chats keeping the chat, which leads the list in purple and goes back in, another chat's preview offering its host only ending theirs or Stay; a co-host whose connection dropped listed but not offered until back), approves a request from the queue, opens the stage (approving the one still waiting), mutes a speaker from their tile's menu, offers co-hosting (accepted, made a speaker, the three slots filled so Make co-host is dimmed with its reason, an offer withdrawn, one turned down), removes someone and lets them back, cancels End chat over Online Oogas, and ends the chat from the stage; signing out closes an open preview and takes the list and its chats away; a co-host offer's card is accepted onto the stage, comes back as the co-host leaves voice and is accepted again; the roster runs host, co-hosts, speakers, requests, then listeners, speaker rings distinguish chat and world sources, and the Requests chip stands right of the zone tag; at 1024 and 390 pixels with every pop-up on screen",
       Object.values(hostedOk).every((w) => Object.values(w).every(Boolean)), JSON.stringify({ hostedOk, hostedRuns }));
 
     // A host's own chat (the account hosting one already, as after a reload) leads the list as theirs, with no Start a
