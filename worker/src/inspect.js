@@ -6,6 +6,7 @@
 
 import { allowed, fromSite, getSessionFromRequest, text } from "./http.js";
 import { inspectorAllowed, INSPECTOR_NAME } from "./inspect-report.js";
+import { repositoryInventory } from "./topology-repositories.js";
 import { PAGE } from "./inspect-page.js";
 import { TOPOLOGY_PAGE } from "./topology-page.js";
 
@@ -22,7 +23,13 @@ export const handleInspect = async (request, env, url) => {
   if (!env.INSPECTOR) return notFound();
   if (Object.hasOwn(PAGES, url.pathname)) {
     if (request.method !== "GET") return notFound();
-    if (!(await viewer(request, env))) return notFound();
+    const player = await viewer(request, env);
+    if (!player) return notFound();
+    if (url.pathname === "/topology" && url.searchParams.get("data") === "repositories") {
+      if (!fromSite(request, env.SITE_ORIGIN)) return text("Forbidden", 403);
+      if (!(await allowed(env.ROOM_LIMITER, `repositories:${player.id}`))) return text("Too many requests", 429);
+      return repositoryInventory(url, env.GITHUB_TOKEN);
+    }
     const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
     return new Response(PAGES[url.pathname].replaceAll("__NONCE__", nonce), { headers: {
       "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",

@@ -57,6 +57,14 @@ The content policy in `src/index.html` lets fetches and sockets reach any `https
 
 Plain links (citations, shop and project pages) open only when a visitor follows them, so they aren't listed. Neither are images credited to another site, such as Stackchain Magazine's art or Without Rulers' products, which ship as `data:` images.
 
+While an inspector has Repositories visible on `/topology`, the Worker can read
+public OogaBoogaX projects and their direct public forks from `api.github.com/graphql`.
+It uses the public-read `GITHUB_TOKEN` and sends only the organization, repository names
+and pagination parameters. A shared edge snapshot limits successful scans to one per
+15 minutes per cache location while cached. A failed or incomplete scan backs off and
+can serve the dated previous inventory. The browser talks only to the Worker unless
+the inspector follows a GitHub link.
+
 The island Worker reads the [chat hosting roster](ooga-chat-operations.md#chat-hosting)
 from `api.github.com` on a schedule. It sends the App's signed assertion and installation ID
 to verify the installation and request a read-only token. It uses that token to read the member
