@@ -1,9 +1,11 @@
 // The page at /topology (inspect.js serves it, as it does /inspect, to the accounts INSPECTOR_IDS names): how the
 // Durable Objects hold the players between them. A map of the home servers, venues and game servers with who is on
 // each, and moves drawn as they happen; whether everyone in a place is being sent everyone else there; one player's
-// journey; and what looks wrong. It reads the Inspector's own feed and asks for nothing more, so all it knows is what
+// journey; and what looks wrong. The server view reads the Inspector’s own feed, so all it knows is what
 // each object last said of itself. The rows' `place` is the Room's word for who is seen together (`sightOf`,
 // protocol.js), so the rule is not repeated here.
+// Repositories loads its own public inventory on demand.
+import { ATLAS_HTML, ATLAS_SCRIPT, ATLAS_STYLE } from "./topology-atlas.js";
 import { SCRIPT, STYLE, THEME, THEME_BOOT } from "./inspect-shell.js";
 
 export const TOPOLOGY_PAGE = String.raw`<!doctype html>
@@ -45,12 +47,18 @@ h2 + .sample { margin-top: 0; }
 .item b { overflow-wrap: anywhere; } .item .meta { color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
 select { font: inherit; padding: 7px 14px; border-radius: 999px; border: 0; box-shadow: var(--shadow-pill); background: var(--field); color: var(--ink); max-width: 100%; }
 @media (max-width: 560px) { .item { grid-template-columns: 1fr auto; } .item .meta { grid-column: 1 / -1; grid-row: 2; } }
+${ATLAS_STYLE}
 </style>
 </head>
 <body>
 <main>
   <header><div class="head"><h1>Topology · Ooga Booga Land</h1><span id="feed" class="pill mute">Connecting</span></div>
     <div class="head"><a href="/inspect">Object Inspector</a>${THEME}</div></header>
+  <div id="top-tabs" role="tablist" aria-label="Topology">
+    <button id="server-tab" role="tab" aria-controls="servers" aria-selected="true">Servers and players</button>
+    <button id="repo-tab" role="tab" aria-controls="repositories" aria-selected="false" tabindex="-1">Repositories</button>
+  </div>
+  <section id="servers" role="tabpanel" aria-labelledby="server-tab">
   <section class="tiles" id="tiles"></section>
   <h2>Servers and players</h2>
   <p class="sample">Every signed-in player is seated by one home server. Venues are one server each, and the lines to them show who seated their players. The movement link joins the home servers, so players on different ones see each other. Choose a player to follow them.</p>
@@ -64,6 +72,8 @@ select { font: inherit; padding: 7px 14px; border-radius: 999px; border: 0; box-
   <h2>Needs a look</h2>
   <section class="list" id="health"></section>
   <p class="note">This is what each object last said of itself, not Cloudflare's view. Objects report every second while this page is open and players are active, and less often when nothing happens. The map shows how many are connected to a game server, not who; a journey shows who joined and left one. The movement link's own objects do not report here. The log behind journeys and moves holds the last 500 lines for at most 24 hours, so a busy hour can push older ones out. A place shows only whether players are sent to each other, not whether their pages drew them.</p>
+  </section>
+${ATLAS_HTML}
 </main>
 <script nonce="__NONCE__">
 "use strict";
@@ -294,6 +304,7 @@ addEventListener("resize", drawWires);
 setInterval(function () { if (!document.hidden) render(); }, 1000);
 render();
 connect();
+${ATLAS_SCRIPT}
 </script>
 </body>
 </html>

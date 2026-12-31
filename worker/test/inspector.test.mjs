@@ -764,7 +764,16 @@ test("the page and its feed are a 404 to everyone the allowlist does not name", 
   // The second page, by the same rules and policy.
   for (const refused of [{ ...env, INSPECTOR_IDS: "8" }, { ...env, INSPECTOR_IDS: "" }]) assert.equal((await worker.fetch(request("/topology"), refused)).status, 404);
   assert.equal((await worker.fetch(new Request(SITE + "/topology"), env)).status, 404, "signed out");
+  const inventory = "/topology?data=repositories";
+  assert.equal((await worker.fetch(new Request(SITE + inventory), env)).status, 404);
+  assert.equal((await worker.fetch(request(inventory), { ...env, INSPECTOR_IDS: "8" })).status, 404);
+  assert.equal((await worker.fetch(request(inventory, { origin: "https://elsewhere.test" }), env)).status, 403);
+  assert.equal((await worker.fetch(request(inventory), { ...env, ROOM_LIMITER: { limit: async () => ({ success: false }) } })).status, 429);
+  const unavailable = await worker.fetch(request(inventory), env);
+  assert.equal(unavailable.status, 503, "no GitHub token");
+  assert.equal(unavailable.headers.get("cache-control"), "no-store");
   const topology = await worker.fetch(request("/topology"), env), shown = await topology.text();
+  assert.match(shown, /role="tab"[^>]*>Repositories</);
   assert.equal(topology.status, 200);
   assert.ok(shown.includes("<title>Topology</title>") && !shown.includes("__NONCE__"));
   assert.match(topology.headers.get("content-security-policy"), /default-src 'none'; script-src 'nonce-[^']+'; style-src 'nonce-/);

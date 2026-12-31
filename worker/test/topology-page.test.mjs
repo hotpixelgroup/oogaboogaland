@@ -164,3 +164,45 @@ test("rule: names from players and servers are text on the page", () => {
   p.choose(1);
   for (const { innerHTML } of Object.values(p.elements)) assert.doesNotMatch(innerHTML || "", /<img/);
 });
+
+test("contract: only a visible repository tab refreshes and a failed refresh preserves the dated inventory", async () => {
+  const elements = {}, events = {};
+  const element = () => ({ hidden: false, value: "", listeners: {}, setAttribute() {}, focus() {}, querySelectorAll: () => [],
+    querySelector: () => null, addEventListener(k, f) { this.listeners[k] = f; } });
+  const document = { documentElement: { getAttribute: () => null, removeAttribute() {} },
+    getElementById: id => id === "repo-map" ? null : elements[id] ||= element() };
+  let clock = START, calls = 0, sockets = 0, timer;
+  const script = [...TOPOLOGY_PAGE.matchAll(/<script [^>]+>([\s\S]*?)<\/script>/g)].at(-1)[1];
+  runInNewContext(script, { document, location: {}, WebSocket: class { constructor() { sockets++; } },
+    setInterval() {}, addEventListener(k, f) { events[k] = f; }, Date: class extends Date { static now() { return clock; } },
+    clearTimeout() { timer = null; }, setTimeout(f, ms) { timer = { f, ms }; }, AbortSignal,
+    async fetch(url) {
+      assert.equal(url, "/topology?data=repositories");
+      const repos = [{ name: "oogaboogaland", forks: ["one/fork"] }];
+      if (++calls === 2) return Response.json({}, { status: 503 });
+      if (calls > 2) repos.push({ name: "another", forks: [] });
+      return Response.json({ at: clock, repos, links: [] });
+    } });
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 0);
+  elements["repo-tab"].listeners.click();
+  await flush();
+  assert.match(elements["repo-summary"].textContent, /1 public project .*1 fork/);
+  assert.equal(timer.ms, 900000);
+  elements["server-tab"].listeners.click();
+  assert.equal(timer, null);
+  clock += 901000;
+  document.hidden = true;
+  elements["repo-tab"].listeners.click();
+  assert.equal(calls, 1);
+  document.hidden = false;
+  events.visibilitychange();
+  await flush();
+  assert.match(elements["repo-state"].textContent, /Stale .*GitHub snapshot/);
+  assert.match(elements["repo-summary"].textContent, /1 fork/);
+  clock += timer.ms;
+  timer.f();
+  await flush();
+  assert.match(elements["repo-summary"].textContent, /2 public projects/);
+  assert.equal(sockets, 1);
+});
