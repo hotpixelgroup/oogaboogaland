@@ -1087,11 +1087,20 @@
     const backs = rings.some((r) => r[6]), ring = (y) => [at(y, 1), at(y, 2), at(y, 3), at(y, 5), backs ? backCut(y) : undefined];
     const backCut = (y) => { let n = 1; while (n < rings.length - 1 && rings[n][0] < y) n++; const a = rings[n - 1], b = rings[n], t = Math.max(0, Math.min(1, (y - a[0]) / (b[0] - a[0]))), of = (r) => r[6] ? r[6][0] : r[3]; return of(a) + (of(b) - of(a)) * t; };
     // How far outside the trunk's outline at its own height a point is, level with it.
-    const gap = (x, y, z) => { const [hx, hz, cut, cz] = ring(y), ax = Math.abs(x), az = Math.abs(z - cz); return Math.max(ax - hx, az - hz, (ax + az - (hx + hz - cut)) * Math.SQRT1_2); };
+    // `ring`'s numbers, its place on the trunk found once: fitted clothes ask this some hundred thousand times.
+    const gap = (x, y, z) => {
+      let n = 1;
+      while (n < rings.length - 1 && rings[n][0] < y) n++;
+      const a = rings[n - 1], b = rings[n], t = Math.max(0, Math.min(1, (y - a[0]) / (b[0] - a[0])));
+      const hx = (a[1] || 0) + ((b[1] || 0) - (a[1] || 0)) * t, hz = (a[2] || 0) + ((b[2] || 0) - (a[2] || 0)) * t, cut = (a[3] || 0) + ((b[3] || 0) - (a[3] || 0)) * t, cz = (a[5] || 0) + ((b[5] || 0) - (a[5] || 0)) * t;
+      const ax = Math.abs(x), az = Math.abs(z - cz);
+      return Math.max(ax - hx, az - hz, (ax + az - (hx + hz - cut)) * Math.SQRT1_2);
+    };
     const clear = (x, y, z) => {
       let best = gap(x, y, z);
       if (best <= 0) return best;
-      for (let dy = -0.4; dy < 0.41; dy += 0.1) if (Math.abs(dy) > 0.01) best = Math.min(best, Math.hypot(Math.max(0, gap(x, y + dy, z)), dy));
+      // A height as far off as the best so far cannot better it.
+      for (let dy = -0.4; dy < 0.41; dy += 0.1) if (Math.abs(dy) > 0.01 && Math.abs(dy) < best) best = Math.min(best, Math.hypot(Math.max(0, gap(x, y + dy, z)), dy));
       return best;
     };
     const side = (y, z) => { const [hx, hz, cut, cz] = ring(y); return hx - Math.max(0, Math.min(Math.abs(z - cz), hz) - (hz - cut)); };

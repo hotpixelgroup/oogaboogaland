@@ -1011,17 +1011,22 @@
             const topY = cy + (Math.max(...top.map((p) => p[1])) - cy) * 1;
             for (let k = 0; k < 4 * M; k++) { const sd = Math.floor(k / M), t = k % M, gi = sd === 0 ? t : sd === 1 ? M : sd === 2 ? M - t : 0, gj = sd === 0 ? 0 : sd === 1 ? t : sd === 2 ? M : M - t;
               const r = (Math.floor(k / S) + best) % SIDES, f = k % S; edgeAt.set(gi + "," + gj, f ? capMid(top, r, f) : top[r]); }
-            const ringAt = (phi, ring = top) => { const top = ring; let bj = 0, bd = 1e9; for (let j = 0; j < SIDES; j++) { let x = ang(top[j]) - phi; x = Math.abs(((x + Math.PI * 3) % (Math.PI * 2)) - Math.PI); if (x < bd) { bd = x; bj = j; } }
-              const a0 = ang(top[bj]), j2 = (bj + 1) % SIDES, j0 = (bj + SIDES - 1) % SIDES; let x = phi - a0; x = ((x + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-              const jn = (x * dir >= 0) ? j2 : j0, a1 = ang(top[jn]); let span = a1 - a0; span = Math.abs(((span + Math.PI * 3) % (Math.PI * 2)) - Math.PI) || 1e-6; const f = Math.min(1, Math.abs(x) / span);
-              return [0, 1, 2].map((m) => top[bj][m] + (top[jn][m] - top[bj][m]) * f); };
-            for (let gi = 0; gi <= M; gi++) { G.push([]); for (let gj = 0; gj <= M; gj++) { const key = gi + "," + gj;
+            // (the angles of a ring's points, and the middle of the ring below, worked out once: every point of a cap asks for them)
+            const turns = new Map(), turnsOf = (ring) => { let a = turns.get(ring); if (!a) turns.set(ring, a = ring.map(ang)); return a; };
+            const prev = pts[Math.max(0, last - 1)], pcx = prev.reduce((a, p) => a + p[0], 0) / SIDES, pcz = prev.reduce((a, p) => a + p[2], 0) / SIDES, round = turnsOf(top);
+            const ringCap = true, polar = ringCap || (/^leg/.test(id) && false);
+            const ringAt = (phi, ring = top) => { const top = ring, turn = turnsOf(ring); let bj = 0, bd = 1e9; for (let j = 0; j < SIDES; j++) { let x = turn[j] - phi; x = Math.abs(((x + Math.PI * 3) % (Math.PI * 2)) - Math.PI); if (x < bd) { bd = x; bj = j; } }
+              const a0 = turn[bj], j2 = (bj + 1) % SIDES, j0 = (bj + SIDES - 1) % SIDES; let x = phi - a0; x = ((x + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+              const jn = (x * dir >= 0) ? j2 : j0, a1 = turn[jn]; let span = a1 - a0; span = Math.abs(((span + Math.PI * 3) % (Math.PI * 2)) - Math.PI) || 1e-6; const f = Math.min(1, Math.abs(x) / span);
+              const p = top[bj], q = top[jn]; return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f]; };
+            // (the square grid only where the cap is not in rings)
+            if (!polar) for (let gi = 0; gi <= M; gi++) { G.push([]); for (let gj = 0; gj <= M; gj++) { const key = gi + "," + gj;
               if (edgeAt.has(key)) { G[gi].push(edgeAt.get(key)); continue; }
               const u = -1 + 2 * gi / M, v = -1 + 2 * gj / M, du = u * Math.sqrt(1 - v * v / 2), dv = v * Math.sqrt(1 - u * u / 2); G[gi].push(capAt(Math.min(1, Math.hypot(du, dv)), Math.atan2(dv, du) * dir)); } }
             function capAt(rho, phi) { const rp = ringAt(phi);
               // (b118: the dome as a curve leaving the edge along the side's own slope there (from the ring below, at this
               // angle) and coming level at the middle, CAPH of the radius high: no bend where it meets the side)
-              if (true) { const prev = pts[Math.max(0, last - 1)], pcx = prev.reduce((a, p) => a + p[0], 0) / SIDES, pcz = prev.reduce((a, p) => a + p[2], 0) / SIDES, pp = ringAt(phi, prev);
+              if (true) { const pp = ringAt(phi, prev);
                 const R0 = Math.hypot(rp[0] - cx, rp[2] - cz) || 1e-6, ex = (rp[0] - cx) / R0, ez = (rp[2] - cz) / R0;
                 let dr = R0 - Math.hypot(pp[0] - pcx, pp[2] - pcz), dy = Math.max(1e-6, rp[1] - pp[1]); const dl = Math.hypot(dr, dy); dr /= dl; dy /= dl;
                 const H = rise, T = Math.min(R0, H * 2.5), uu = Math.min(1, (1 - rho) / (1 - 0.6)), h10 = uu * uu * uu - 2 * uu * uu + uu, h01 = -2 * uu * uu * uu + 3 * uu * uu, h11 = uu * uu * uu - uu * uu, h00 = 2 * uu * uu * uu - 3 * uu * uu + 1;
@@ -1034,17 +1039,16 @@
             // (b141: every shoulder and thigh top, RINGCAP: the side's own columns carried on up over the top in rings, one a
             // side ring's height apart along the dome, so the pattern runs on unchanged; the last ring small, closed by a
             // flat piece no bigger than a facet, so it ends round rather than in a point or a change of pattern)
-            const ringCap = true, polar = ringCap || (/^leg/.test(id) && false);
             if (polar) { const rIn = 1 - 0.6, ringPts = [top.slice()]; let K;
               if (ringCap) {
-                let sp = 0; const prev = pts[Math.max(0, last - 1)]; for (let j = 0; j < SIDES; j++) sp += Math.hypot(top[j][0] - prev[j][0], top[j][1] - prev[j][1], top[j][2] - prev[j][2]); sp = sp / SIDES * 1;
+                let sp = 0; for (let j = 0; j < SIDES; j++) sp += Math.hypot(top[j][0] - prev[j][0], top[j][1] - prev[j][1], top[j][2] - prev[j][2]); sp = sp / SIDES * 1;
                 // the dome's profile, averaged round it: arc length and radius at each step of rho from the rim in
-                const NS = 96, rh = [], arc = [0], rad = []; for (let k = 0; k <= NS; k++) { const rho = 1 - (1 - rIn) * k / NS; rh.push(rho); let x = 0, y = 0, rr = 0; const pp = top.map((p) => capAt(rho, Math.atan2(p[2] - cz, p[0] - cx)));
-                  for (const p of pp) rr += Math.hypot(p[0] - cx, p[2] - cz); rad.push(rr / SIDES); if (k) { let d = 0; const qq = top.map((p) => capAt(rh[k - 1], Math.atan2(p[2] - cz, p[0] - cx))); for (let j = 0; j < SIDES; j++) d += Math.hypot(pp[j][0] - qq[j][0], pp[j][1] - qq[j][1], pp[j][2] - qq[j][2]); arc.push(arc[k - 1] + d / SIDES); } }
+                const NS = 96, rh = [], arc = [0], rad = []; for (let k = 0, qq = null; k <= NS; k++) { const rho = 1 - (1 - rIn) * k / NS; rh.push(rho); let x = 0, y = 0, rr = 0; const pp = round.map((a) => capAt(rho, a));
+                  for (const p of pp) rr += Math.hypot(p[0] - cx, p[2] - cz); rad.push(rr / SIDES); if (k) { let d = 0; for (let j = 0; j < SIDES; j++) d += Math.hypot(pp[j][0] - qq[j][0], pp[j][1] - qq[j][1], pp[j][2] - qq[j][2]); arc.push(arc[k - 1] + d / SIDES); } qq = pp; }
                 const end = 0.55 * sp; let kk = 0;
-                for (let n = 1; ; n++) { while (kk < NS && arc[kk] < n * sp) kk++; if (kk >= NS || rad[kk] < end) break; ringPts.push(top.map((p) => capAt(rh[kk], Math.atan2(p[2] - cz, p[0] - cx)))); }
+                for (let n = 1; ; n++) { while (kk < NS && arc[kk] < n * sp) kk++; if (kk >= NS || rad[kk] < end) break; ringPts.push(round.map((a) => capAt(rh[kk], a))); }
                 // the last ring at a radius about half a facet, wherever the steps left off
-                { let k2 = 0; while (k2 < NS && rad[k2] > end) k2++; if (ringPts.length === 1 || rad[k2] < rad[Math.max(0, kk - 1)] * 0.8) ringPts.push(top.map((p) => capAt(rh[k2], Math.atan2(p[2] - cz, p[0] - cx)))); }
+                { let k2 = 0; while (k2 < NS && rad[k2] > end) k2++; if (ringPts.length === 1 || rad[k2] < rad[Math.max(0, kk - 1)] * 0.8) ringPts.push(round.map((a) => capAt(rh[k2], a))); }
                 K = ringPts.length;
               } else { K = Math.max(2, Math.floor(M / 2)); for (let k = 1; k < K; k++) ringPts.push(top.map((p) => capAt(1 - (1 - rIn) * k / (K - 1), Math.atan2(p[2] - cz, p[0] - cx)))); }
               const c0 = geo.faces.length;
