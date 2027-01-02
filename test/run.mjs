@@ -43898,7 +43898,13 @@ const deepClearDiver = { name: "deep clear diver", why: "regression: on a phone 
   await b.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   record("deep phone: the way, the note and the ride keep off the diver, the header's buttons, the sticks and the status lines, upright and sideways", !bad.length, bad.join("; ") || seen.join(" | "));
 } };
-scene("deep", { label: "deep phone tips", query: "character=portlandhodl&pos=0", opts: PHONE_SIZE, steps: [deepClearDiver] });
+// The two nearest points of 190 to each of its quarter of a million, found through a grid: the sum is the picture's as it was
+// when every point was tried, which froze a phone for three seconds as the sea opened.
+const deepLight = { name: "deep web of light", why: "regression: a quicker search for the web's nearest points must paint the very picture the slow one did", run: async (b) => {
+  const got = await b.evaluate(`(async () => { const image = BL.deepModels.causticFloors().grotto.imageSurface.asset.load(); await image.decode(); const c = document.createElement("canvas"); c.width = c.height = 512; const x = c.getContext("2d"); x.drawImage(image, 0, 0); const d = x.getImageData(0, 0, 512, 512).data; let sum = 2166136261, lit = 0; for (let i = 3; i < d.length; i += 4) { sum = Math.imul(sum ^ d[i], 16777619); lit += d[i] > 0; } return [(sum >>> 0).toString(16), lit].join(); })()`);
+  record("deep web of light: every point of it is as bright as when all its points were tried", got === "fffbe8d7,203557", String(got));
+} };
+scene("deep", { label: "deep phone tips", query: "character=portlandhodl&pos=0", opts: PHONE_SIZE, steps: [deepLight, deepClearDiver] });
 const deepBridgeWait = { name: "deep bridge wait", why: "regression: released hubs looked black while the bridge rebuilt; the ride must wait for real geometry", run: async (b) => {
   const r = await b.evaluate(`(async () => {
     const B = __ooga, status = document.getElementById("deep-crossing-status"), water = status.querySelector(".deep-crossing-water");
