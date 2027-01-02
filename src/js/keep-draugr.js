@@ -16,7 +16,7 @@
 (() => {
   "use strict";
   const BL = window.BL, { createNode, addChild, removeChild } = BL.scene, { cachedSteps } = BL.models, { quat } = BL.math;
-  const { sin, cos, abs, min, max, hypot, floor, sqrt, PI, TAU, clamp, lerp, ramp, bell, wrap, pause, hash, noise, put, forged, cloth, mold, sheet, rod, ball, shade, finish, pack } = BL.keepSculpt;
+  const { sin, cos, abs, min, max, hypot, floor, sqrt, PI, TAU, clamp, lerp, ramp, bell, wrap, pause, hash, noise, put, forged, cloth, mold, sheet, rod, ball, shade, finish, pack, standing, finestOf, grow } = BL.keepSculpt;
   const { limb, frame, place, legs, bound, runArm, RUN, BOUND, J: BONES, DIMS: GIANT, STRIDE } = BL.keepSpiked, S = GIANT.height / 2, smooth = (t) => t * t * (3 - 2 * t);
   // His joints, as the Spiked Skeleton's (keep-spiked.js `J`) but narrower: he is a man's bones, not a brute's.
   const J = { ...BONES, hipX: 0.125, shoulderX: 0.285, shoulderY: 0.47, neck: 0.585, neckZ: 0.02 };
@@ -421,25 +421,26 @@
   /** Puts `k` in the level that being `d` metres from the eye asks for, for one of the full size. */
   const detail = (k, d) => {
     const R = k.spiked;
+    grow(R, mesh);
     let level = R.level;
     while (level < 2 && d > FAR[level]) level++;
-    while (level > 0 && d < FAR[level - 1] * KEEP) level--;
+    while (level > R.finest && d < FAR[level - 1] * KEEP) level--;
     if (level === R.level) return;
     R.level = level;
     for (const w of R.wears) w.n.geometry = w.at[level];
   };
   /** An enemy `k` (scene-keep.js `foeWorld`) given his body under its root: `k.body` is his chest, `k.spiked` his rig. */
   const rig = (k) => {
-    const M = mesh.map((m) => m()), wears = [];
+    const M = standing(mesh), wears = [];
     const part = (name) => {
       // Its bare stuff on the part's own node, and its plate, which shines, on one under it.
       let n = null;
-      for (const kind of ["soft", "plate"]) if (M[0][name][kind]) { const at = M.map((m) => m[name][kind]), g = createNode(n ? { geometry: at[2] } : { geometry: at[2], quaternion: quat.create() }); if (n) addChild(n, g); else n = g; wears.push({ n: g, at }); }
+      for (const kind of ["soft", "plate"]) if (M[2][name][kind]) { const at = M.map((m) => m && m[name][kind]), g = createNode(n ? { geometry: at[2] } : { geometry: at[2], quaternion: quat.create() }); if (n) addChild(n, g); else n = g; wears.push({ n: g, at, name, kind }); }
       addChild(k.root, n); return n;
     };
     const pair = (name) => [part(name), part(name)], cloaks = [];
     for (let i = 0; i < PANELS; i++) cloaks.push(part("cloak" + i));
-    const R = k.spiked = { now: Float64Array.from(REST), from: Float64Array.from(REST), swing: -1, cut: 0, amp: 0, look: 0, sway: 0, fly: 0, step: 0, arms: 0, level: 2, wears, cloaks,
+    const R = k.spiked = { now: Float64Array.from(REST), from: Float64Array.from(REST), swing: -1, cut: 0, amp: 0, look: 0, sway: 0, fly: 0, step: 0, arms: 0, level: 2, finest: finestOf(M), wears, cloaks,
       pelvis: part("pelvis"), cloth: part("cloth"), chest: part("chest"), head: part("head"), axe: part("axe"), shield: part("shield"),
       upperArm: pair("upperArm"), forearm: pair("forearm"), hand: pair("hand"), thigh: pair("thigh"), shin: pair("shin"), foot: pair("foot") };
     // His jaw goes with his skull, and before his eyes hangs the flare that lights as he gapes (last, so that his bones

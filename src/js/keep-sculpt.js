@@ -62,11 +62,14 @@
   // `f(u, v)` over `nu` by `nv` cells into the mold `M`. `closed` joins its two ends round; `from` is the point it faces
   // away from (its own middle otherwise), `inward` turns it to face that. `thick` gives it a back and a rim, `roll` a
   // raised edge `band` wide, `dent` a beaten surface, `skip(u, v)` leaves cells out, `crisp` (0 to 1) draws
-  // the grid closer toward its open edges.
-  const sheet = (M, nu, nv, f, { paint, closed = false, from = null, inward = false, thick = 0, roll = 0, band = 0.009, dent = 0, skip = null, crisp = 0 }) => {
+  // the grid closer toward its open edges. `sheets` is the same, and can pause after any row of its points.
+  const sheets = function* (slice, M, nu, nv, f, { paint, closed = false, from = null, inward = false, thick = 0, roll = 0, band = 0.009, dent = 0, skip = null, crisp = 0 }) {
     const near = (t) => t === 1 ? 1 : t - crisp * sin(t * TAU) / TAU;
     const cols = closed ? nu : nu + 1, rows = nv + 1, count = cols * rows, P = new Float64Array(count * 3), N = new Float64Array(count * 3), E = new Float64Array(count);
-    for (let j = 0, o = 0; j < rows; j++) for (let i = 0; i < cols; i++, o += 3) { const p = f(closed ? i / nu : near(i / nu), near(j / nv)); P[o] = p[0]; P[o + 1] = p[1]; P[o + 2] = p[2]; }
+    for (let j = 0, o = 0; j < rows; j++) {
+      if (slice) yield* pause(slice);
+      for (let i = 0; i < cols; i++, o += 3) { const p = f(closed ? i / nu : near(i / nu), near(j / nv)); P[o] = p[0]; P[o + 1] = p[1]; P[o + 2] = p[2]; }
+    }
     let cx = 0, cy = 0, cz = 0;
     if (from) [cx, cy, cz] = from; else { for (let o = 0; o < P.length; o += 3) { cx += P[o]; cy += P[o + 1]; cz += P[o + 2]; } cx /= count; cy /= count; cz /= count; }
     const normals = () => {
@@ -110,8 +113,10 @@
       const n = o / 3; paint(P[o], P[o + 1], P[o + 2], E[n], RGB, closed ? n % cols / nu : near(n % cols / nu), near(floor(n / cols) / nv)); M.heat.push(back ? 0 : RGB[3]);
       M.pigment.push(RGB[0] * k, RGB[1] * k, RGB[2] * k);
     };
-    for (let o = 0; o < P.length; o += 3) add(o, 0);
-    if (thick) for (let o = 0; o < P.length; o += 3) add(o, thick);
+    for (const back of thick ? [0, thick] : [0]) for (let j = 0, o = 0; j < rows; j++) {
+      if (slice) yield* pause(slice);
+      for (let i = 0; i < cols; i++, o += 3) add(o, back);
+    }
     // A face takes its first point's colour for the canvas renderer, and in eighths the fire of all four.
     const H = M.heat, G = M.pigment, quad = (a, b, c, d) => M.faces.push({ i: flip ? [d, c, b, a] : [a, b, c, d], color: [G[a * 3], G[a * 3 + 1], G[a * 3 + 2]], emissive: Math.round((H[a] + H[b] + H[c] + H[d]) * 2) / 8 });
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
@@ -132,6 +137,7 @@
       }
     }
   };
+  const sheet = (...args) => { sheets(null, ...args).next(); };
   // A round rod through `pts`, `r(t)` thick, its ends closed.
   const rod = (M, pts, r, seg, rings, paint) => {
     const n = pts.length - 1, at = (t, k) => {
@@ -205,6 +211,7 @@
   const shade = function* (parts, slice) {
     const grid = new Uint8Array(GX * GY * GZ), all = Object.values(parts).flatMap((p) => [p.plate, p.soft].filter(Boolean));
     for (const { verts: V, heat: H } of all) for (let i = 0; i < V.length; i += 3) {
+      if (i % SHADE_RUN === 0) yield* pause(slice);
       const u = V[i] / CELL + GX / 2, v = V[i + 1] / CELL, w = V[i + 2] / CELL + 30;
       if (!(u >= 0 && v >= 0 && w >= 0 && u < GX && v < GY && w < GZ)) continue;
       const c = ((u | 0) * GY + (v | 0)) * GZ + (w | 0);
@@ -259,5 +266,32 @@
   };
   // A geometry's surface wearing picture `P`, laid over `rect`.
   const pictured = (P, rect, background) => ({ picture: P, get canvas() { return P.canvas; }, get version() { return P.version; }, rect, smooth: true, mips: true, sharedAtlas: true, background });
-  BL.keepSculpt = { picture, pictured, sin, cos, exp, abs, min, max, hypot, floor, sqrt, atan2, asin, acos, PI, TAU, clamp, lerp, ramp, bell, wrap, pause, hash, noise, put, burn, forged, cloth, HORN, COPPER, FIRE, LEATHER, LINK, RGB, mold, sheet, rod, ball, tools, shade, finish, packed, pack };
+  // A figure of three levels (`mesh`, each from `cachedSteps`) can be stood before its nearer two are built: `standing` gives
+  // the ones to dress it in, `finestOf` the nearest of them it can wear, and `grow` puts on its rig `R` (`finest`, and `wears`
+  // by part `name` and `kind`) each nearer one that has come to stand since.
+  const standing = (mesh) => mesh.map((m, i) => i < 2 && !m.ready ? null : m()), finestOf = (M) => !M[1] ? 2 : M[0] ? 0 : 1;
+  const grow = (R, mesh) => { while (R.finest && mesh[R.finest - 1].ready) { const i = --R.finest, m = mesh[i](); for (const w of R.wears) w.at[i] = m[w.name][w.kind]; } };
+  // Those nearer levels, built after a scene's first picture for a visitor who arrived far off: `list` of `{ steps, left, off }`,
+  // `left()` while it has any to build, `steps(slice)` the next of them and `off()` how many metres away it is wanted. The
+  // nearest first, in the idle part of a frame, or `steady` ms of one that has none; within `soon` metres of one not finished,
+  // `quick` ms of every frame. `start` in the scene's `enter`, `frame()` in its `update`, whose first call is the first
+  // picture's and starts the clock, and `stop()` in its `leave`.
+  const LATER = { after: 1500, wait: 60, steady: 5, quick: 12, soon: 70 }, IDLES = typeof requestIdleCallback === "function";
+  const later = (() => {
+    let steps = null, slice = null, todo = null, scope = "", handle = 0, idle = false, armed = false;
+    const all = function* () { for (let left; (left = todo.filter((q) => q.left())).length;) { yield* left.sort((a, b) => a.off() - b.off())[0].steps(slice); yield; } };
+    // Safari has no idle callback: a timer after the frame.
+    const next = (wait, soon) => { idle = IDLES && !wait && !soon; handle = idle ? requestIdleCallback(run, { timeout: LATER.wait }) : setTimeout(run, wait || (soon ? 0 : 30)); };
+    const run = (deadline) => {
+      handle = 0;
+      const soon = todo.some((q) => q.left() && q.off() < LATER.soon);
+      slice.budget = soon ? LATER.quick : max(LATER.steady, idle ? deadline.timeRemaining() - 1 : 0);
+      slice.until = performance.now() + slice.budget;
+      if (BL.models.withScope(scope, () => steps.next()).done) steps = null; else next(0, soon);
+    };
+    const stop = () => { if (handle) (idle ? cancelIdleCallback : clearTimeout)(handle); handle = 0; steps?.return(); steps = todo = null; armed = false; };
+    return { start: (id, list) => { stop(); scope = id; todo = list; slice = { until: 0, budget: LATER.steady, work: 0 }; steps = all(); armed = true; }, frame: () => { if (armed) { armed = false; next(LATER.after); } }, stop };
+  })();
+  const nearerLevels = (mesh, off) => ({ left: () => !mesh[1].ready || !mesh[0].ready, steps: (slice) => mesh[mesh[1].ready ? 0 : 1].steps(slice), off });
+  BL.keepSculpt = { standing, finestOf, grow, later, nearerLevels, picture, pictured, sin, cos, exp, abs, min, max, hypot, floor, sqrt, atan2, asin, acos, PI, TAU, clamp, lerp, ramp, bell, wrap, pause, hash, noise, put, burn, forged, cloth, HORN, COPPER, FIRE, LEATHER, LINK, RGB, mold, sheet, sheets, rod, ball, tools, shade, finish, packed, pack };
 })();

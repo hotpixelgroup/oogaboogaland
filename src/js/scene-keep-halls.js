@@ -1056,6 +1056,7 @@
     hallsScene.camera = camera;
     hallsScene.input = input;
     BL.keepPack.start(root);
+    if (renderer.kind !== "canvas2d") later.start("keephalls", LATER);
     hallsScene.debug = {
       hud, camera, controls: pilot.controls, pilot, crew: people, cavemen: people ? people.cavemen : null,
       halls: { get scene() { return scene; }, get avatar() { return avatar; }, get here() { return here; }, layout: L, get world() { return world; } }
@@ -1075,6 +1076,7 @@
   };
   const update = (dt, elapsed) => {
     const s = scene;
+    later.frame();
     // The walls' music, carried on from the yard (keep-audio.js `music`), all through the keep; Cold Storj's cave and those beneath it have their own.
     if (!leaving) BL.keepAudio.music.play(here === L.STORJ_CAVE || here === L.BENEATH ? "beneath" : here && here.cave ? null : "land");
     BL.keepNow.play(BL.keepAudio.music.song, BL.keepAudio.music.next);
@@ -1242,6 +1244,7 @@
 
   const leave = () => {
     BL.keepPack.stop();
+    later.stop();
     headSeat = headCave = null;
     strike = null;
     if (scene && scene.die) scene.die.stop();
@@ -1302,15 +1305,23 @@
 
   // Of the ships the halls show the visitor's own alone: one moored over the lounge's hearth, and the galleon in the
   // shipyard the rooftop looks down on. The raiders' are the land's to build.
-  const buildSteps = function* () {
-    const slice = { until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 };
+  // The Draugr and the Frost Wardens keep the caves beneath Cold Storj, over a kilometre from the Keep's door. Who comes in
+  // anywhere in the castle is given their nearer levels, and the survey of those caves' ways, after the first picture.
+  const beneath = (ctx) => /^(storj|die$|bridge$|boss$)/.test(ctx?.place || "") || ctx?.place === L.STORJ_CAVE.id || debugStart({ from: null, ...ctx }) !== null || !!ctx && ctx.from === null && !ctx.place && BL.visitSpot.resume()?.scene === "keephalls";
+  const toCaves = () => Math.min(Math.hypot(camera.position.x - L.BENEATH.x, camera.position.z - L.BENEATH.z), Math.hypot(camera.position.x - L.STORJ_CAVE.arrive.x, camera.position.z - L.STORJ_CAVE.arrive.z)) - 90;
+  let surveyed = false;
+  const { later, nearerLevels } = BL.keepSculpt;
+  const LATER = [nearerLevels(BL.keepDraugr.mesh, toCaves), nearerLevels(BL.keepWarden.mesh, toCaves),
+    { left: () => !surveyed, off: toCaves, steps: function* (slice) { for (const _ of BL.keepBeneathFoes.survey()) yield* BL.buildTasks.pause(slice); surveyed = true; } }];
+  const buildSteps = function* (ctx) {
+    const slice = { until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }, near = beneath(ctx);
     yield* HM.buildSteps();
     yield* BL.keepLongship.steps(slice, ["own"], ["great"]);
     yield* BL.keepGalleon.steps(slice, ["own"]);
     yield* BL.keepCannon.parts.steps(slice);
     yield* BL.keepMage.mesh(4).steps(slice);
-    for (const level of [BL.keepSpiked.mesh.large, ...BL.keepDraugr.mesh, ...BL.keepWarden.mesh]) yield* level.steps(slice);
-    yield* BL.keepBeneathFoes.survey();
+    for (const level of [BL.keepSpiked.mesh.large, ...near ? [...BL.keepDraugr.mesh, ...BL.keepWarden.mesh] : [BL.keepDraugr.mesh[2], BL.keepWarden.mesh[2]]]) yield* level.steps(slice);
+    if (near && !surveyed) { yield* BL.keepBeneathFoes.survey(); surveyed = true; }
   };
   // The whole entry, then its scenery packed a slice at a time before the director uploads it (keep-pack.js).
   const enterSteps = function* (ctx) {

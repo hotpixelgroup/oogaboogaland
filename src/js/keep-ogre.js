@@ -13,7 +13,7 @@
 (() => {
   "use strict";
   const BL = window.BL, { createNode, addChild } = BL.scene, { cachedSteps } = BL.models, { quat } = BL.math;
-  const { sin, cos, abs, min, max, hypot, floor, sqrt, asin, PI, TAU, clamp, lerp, ramp, bell, wrap, pause, hash, noise, put, forged, mold, sheet, rod, ball, shade, finish, pack } = BL.keepSculpt;
+  const { sin, cos, abs, min, max, hypot, floor, sqrt, asin, PI, TAU, clamp, lerp, ramp, bell, wrap, pause, hash, noise, put, forged, mold, sheet, sheets, rod, ball, shade, finish, pack, standing, finestOf, grow } = BL.keepSculpt;
   const { limb, frame, place, legs, bound, runArm, RUN, BOUND, J: BONES, DIMS: GIANT, STRIDE } = BL.keepSpiked, S = GIANT.height / 2, smooth = (t) => t * t * (3 - 2 * t);
   // His joints: the Spiked Skeleton's legs, set wide, under broad shoulders, his head low and forward between them.
   const J = { ...BONES, hipX: 0.215, shoulderX: 0.445, shoulderY: 0.535, neck: 0.66, neckZ: 0.075, upper: 0.38, fore: 0.41 };
@@ -214,13 +214,16 @@
     // ---- his trunk and belly, bare ----
     {
       const B = soft(trunk, "chest"), G = soft(trunk, "belly"), M = plate(trunk, "chest");
-      sheet(B, q(190), q(78), (u, v) => trunkAt(ahead(u), lerp(1.77, 0.94, v)), { paint: SKIN, closed: true, from: [0, 1.35, 0] });
+      yield* pause(slice);
+      yield* sheets(slice, B, q(190), q(78), (u, v) => trunkAt(ahead(u), lerp(1.77, 0.94, v)), { paint: SKIN, closed: true, from: [0, 1.35, 0] });
       for (const s of [-1, 1]) { const p = trunkAt(s * 0.46, 1.455); ball(B, p[0], p[1], p[2] - 0.002, 0.011, few + 1, (x, y, z, e, out) => put(out, 112, 92, 58, 0.9)); }
-      sheet(G, q(170), q(100), (u, v) => gutAt(ahead(u), v * PI), { closed: true, from: [0, GUT.y, GUT.z], paint: (x, y, z, e, out) => { SKIN(x, y, z, e, out); tint(out, 112, 196, 236, 0.35 * bell(hypot(x * 0.9, y - 1.24), 0.17)); tint(out, 18, 56, 104, 0.75 * bell(hypot(x, (y - 1.185) * 0.8), 0.013)); } });
+      yield* pause(slice);
+      yield* sheets(slice, G, q(170), q(100), (u, v) => gutAt(ahead(u), v * PI), { closed: true, from: [0, GUT.y, GUT.z], paint: (x, y, z, e, out) => { SKIN(x, y, z, e, out); tint(out, 112, 196, 236, 0.35 * bell(hypot(x * 0.9, y - 1.24), 0.17)); tint(out, 18, 56, 104, 0.75 * bell(hypot(x, (y - 1.185) * 0.8), 0.013)); } });
       yield* pause(slice);
       // The strap from the brooch on his right breast through a ring to his left side; and two crossed on his back, a disc over them.
       const over = (path, grow) => (v) => { const a = along(path, v, 0), y = along(path, v, 1), p = bodyAt(a, y, grow), o = bodyAt(a, y, grow + 0.05), l = hypot(o[0] - p[0], o[2] - p[2]) || 1; return [p[0], p[1], p[2], (o[0] - p[0]) / l, 0, (o[2] - p[2]) / l]; };
       strap(B, M, over([[-0.72, 1.55], [-0.4, 1.5], [-0.02, 1.455], [0.45, 1.36], [0.95, 1.24], [1.35, 1.13]], 0.012), 0.05, 60, 9);
+      yield* pause(slice);
       { const p = bodyAt(-0.02, 1.455, 0.03); laid(M, p, [sin(-0.02), 0.1, 1], [0, 1, 0], (K) => ring(K, 0, 0, 0, 0.032, 0.0065)); }
       for (const s of [-1, 1]) {
         const p = bodyAt(s * 0.78, 1.555, 0.085); p[2] += 0.03; laid(M, p, [s * 0.42, 0.18, 1], [0, 1, 0], brooch(s < 0 ? 0.076 : 0.07));
@@ -249,13 +252,15 @@
       const spine = (path) => (v) => { const a = along(path, v, 0), y = along(path, v, 1), p = barrel(a, y, 0.115), o = barrel(a, y, 0.2), l = hypot(o[0] - p[0], o[2] - p[2]) || 1; return [p[0], p[1], p[2], (o[0] - p[0]) / l, 0, (o[2] - p[2]) / l]; };
       strap(B, M, spine([[PI - 1.12, 1.6], [PI - 0.5, 1.47], [PI + 0.25, 1.33], [PI + 1.05, 1.16]]), 0.056, 60, 10);
       strap(B, M, spine([[PI + 1.12, 1.6], [PI + 0.6, 1.47], [PI - 0.1, 1.3], [PI - 1.0, 1.14]]), 0.056, 60, 10);
+      yield* pause(slice);
       { const p = barrel(PI + 0.22, 1.345, 0.135); laid(M, p, [sin(PI + 0.22), 0, cos(PI + 0.22)], [0, 1, 0], brooch(0.07)); const r = barrel(PI - 0.32, 1.4, 0.135); laid(M, r, [sin(PI - 0.32), 0, cos(PI - 0.32)], [0, 1, 0], (K) => ring(K, 0, 0, 0.012, 0.036, 0.0075)); }
       yield* pause(slice);
     }
     // ---- his head and the helm on it ----
     {
       const B = soft(trunk, "head"), H = plate(trunk, "head");
-      sheet(B, q(110), q(84), (u, v) => { const w = u * 2 - 1; return headAt(PI * w * lerp(0.5, 1, w * w), lerp(1.96, 1.58, v)); }, { closed: true, from: [0, 1.76, 0.085], paint: (x, y, z, e, out) => {
+      yield* pause(slice);
+      yield* sheets(slice, B, q(110), q(84), (u, v) => { const w = u * 2 - 1; return headAt(PI * w * lerp(0.5, 1, w * w), lerp(1.96, 1.58, v)); }, { closed: true, from: [0, 1.76, 0.085], paint: (x, y, z, e, out) => {
         SKIN(x, y, z, e, out); if (z < 0.1) return;
         const X = abs(x), lip = LIPS - 0.96 * X * X; tint(out, 16, 12, 10, 0.92 * ramp(1.795, 1.812, y)); tint(out, 34, 18, 16, 0.92 * bell(y - lip, 0.0065) * ramp(0.105, 0.085, X)); tint(out, 104, 176, 212, 0.5 * bell(y - lip + 0.014, 0.008) * ramp(0.09, 0.06, X)); tint(out, 18, 50, 92, 0.8 * bell(X - 0.016, 0.008) * bell(y - 1.755, 0.007));
       } });
@@ -263,8 +268,10 @@
       for (const s of [-1, 1]) rod(B, [[s * 0.058, 1.705, 0.208], [s * 0.068, 1.735, 0.232], [s * 0.071, 1.775, 0.238], [s * 0.06, 1.815, 0.228]], (t) => 0.0165 * (1 - t) ** 0.65 + 0.0012, near ? 12 : few + 1, q(24), TUSK);
       if (fine) for (const x of [-0.034, -0.012, 0.012, 0.034]) rod(B, [[x, LIPS - 0.01, 0.222], [x, LIPS + 0.006, 0.229], [x, LIPS + 0.021, 0.226]], (t) => 0.0075 * (1 - 0.75 * t), few, 5, TUSK);
       // The dome, its brow band, the strips over it from brow to nape and from ear to ear, their rivets.
-      sheet(H, q(84), q(34), (u, v) => helm(u * TAU, lerp(HELM.rim - 0.004, HELM.top, 1 - (1 - v) ** 1.7)), { paint: IRON, closed: true, dent: 0.005 });
-      sheet(H, q(84), q(9), (u, v) => helm(u * TAU, HELM.rim - 0.02 + 0.044 * v, 0.004 + 0.004 * sin(PI * v) ** 0.4), { paint: STEEL, closed: true, dent: 0.002 });
+      yield* pause(slice);
+      yield* sheets(slice, H, q(84), q(34), (u, v) => helm(u * TAU, lerp(HELM.rim - 0.004, HELM.top, 1 - (1 - v) ** 1.7)), { paint: IRON, closed: true, dent: 0.005 });
+      yield* pause(slice);
+      yield* sheets(slice, H, q(84), q(9), (u, v) => helm(u * TAU, HELM.rim - 0.02 + 0.044 * v, 0.004 + 0.004 * sin(PI * v) ** 0.4), { paint: STEEL, closed: true, dent: 0.002 });
       const over = (across, wide, proud) => sheet(H, q(70), q(8), (u, v) => {
         const g = lerp(-1.5, 1.5, u), w = (v - 0.5) * wide, h = sin(g), y = HELM.rim + (HELM.top - HELM.rim) * cos(g) ** 0.9, k = proud * sin(PI * v) ** 0.45 + 0.0005;
         return across ? [h * 0.141 + h * k, y + cos(g) * k, HELM.z + w] : [w, y + cos(g) * k, HELM.z + h * (g > 0 ? 0.152 : 0.148) + h * k];
@@ -275,16 +282,18 @@
         for (let i = 0; i < 9; i++) for (const s of [-1, 1]) { const g = (i - 4) * 0.3, y = HELM.rim + (HELM.top - HELM.rim) * cos(g) ** 0.9; ball(H, s * 0.018, y + 0.011 * cos(g), HELM.z + sin(g) * (g > 0 ? 0.163 : 0.159), 0.005, few, STEEL); }
       }
       // The nose guard, ridged and wider at its foot; the cheek plates down past his mouth; the plate over his nape.
-      sheet(H, q(14), q(34), (u, v) => { const y = lerp(1.88, 1.758, v), w = (u - 0.5) * lerp(0.036, 0.05, ramp(0.35, 1, v)); return [w, y, 0.249 + 0.004 * v - 9 * w * w + 0.008 * bell(u - 0.5, 0.16)]; }, { paint: IRON, from: [0, 1.8, 0], thick: 0.008, roll: 0.003 });
+      yield* pause(slice);
+      yield* sheets(slice, H, q(14), q(34), (u, v) => { const y = lerp(1.88, 1.758, v), w = (u - 0.5) * lerp(0.036, 0.05, ramp(0.35, 1, v)); return [w, y, 0.249 + 0.004 * v - 9 * w * w + 0.008 * bell(u - 0.5, 0.16)]; }, { paint: IRON, from: [0, 1.8, 0], thick: 0.008, roll: 0.003 });
       if (fine) for (const [x, y] of [[0, 1.862], [0, 1.835], [0, 1.808], [-0.014, 1.776], [0.014, 1.776]]) ball(H, x, y, 0.258 - 9 * x * x, 0.0052, few, STEEL);
       // A bar under the eyes from the guard to either cheek, which makes slits of them.
       for (const s of [-1, 1]) {
-        sheet(H, q(34), q(42), (u, v) => {
+        yield* sheets(slice, H, q(34), q(42), (u, v) => {
           const low = 1.685 + 0.055 * u, a = lerp(lerp(0.52, 0.86, ramp(0.1, 0.55, v)) - 0.12 * bell(v - 0.95, 0.12), 1.74, u), y = lerp(HELM.rim, low, v), p = helm(a, HELM.rim, 0.001 + 0.004 * v); return [s * p[0], y, p[2]];
         }, { paint: IRON, from: [0, 1.78, 0.03], thick: 0.008, roll: 0.0045, dent: 0.004, skip: (u, v) => v > 0.1 && v < 0.27 && u < 0.42 });
         if (fine) for (const [a, y] of [[1.0, 1.82], [0.98, 1.77], [0.92, 1.72], [1.3, 1.735], [1.6, 1.76], [1.6, 1.81]]) { const p = helm(a, HELM.rim, 0.007); ball(H, s * p[0], y, p[2], 0.0056, few, STEEL); }
       }
-      sheet(H, q(50), q(22), (u, v) => { const a = lerp(1.6, TAU - 1.6, u), p = helm(a, HELM.rim, 0.003 - 0.02 * v + 0.03 * v ** 4); return [p[0], lerp(HELM.rim, 1.7, v), p[2]]; }, { paint: IRON, from: [0, 1.78, 0.05], thick: 0.008, roll: 0.004, dent: 0.005 });
+      yield* pause(slice);
+      yield* sheets(slice, H, q(50), q(22), (u, v) => { const a = lerp(1.6, TAU - 1.6, u), p = helm(a, HELM.rim, 0.003 - 0.02 * v + 0.03 * v ** 4); return [p[0], lerp(HELM.rim, 1.7, v), p[2]]; }, { paint: IRON, from: [0, 1.78, 0.05], thick: 0.008, roll: 0.004, dent: 0.005 });
       // The horns: out of an iron cup at his temples, out and up, over and down to an inward point, ridged all the way.
       const HORN = (x, y, z, e, out, u, t) => { const n = noise(x * 60, y * 60, z * 60), g = abs(sin(t * 42)); put(out, 158, 128, 92, 0.55 + 0.45 * n); tint(out, 62, 40, 26, 0.8 * ramp(0.4, 0.05, g)); tint(out, 84, 56, 36, 0.6 * ramp(0.4, 0.1, t + 0.15 * n)); tint(out, 58, 44, 34, 0.7 * ramp(0.82, 1, t)); };
       for (const s of [-1, 1]) {
@@ -296,9 +305,11 @@
     // ---- his hips: the belt and its discs, pouches, mail and rags, the front of them a flap over either thigh ----
     {
       const B = soft(trunk, "pelvis"), M = plate(trunk, "pelvis");
-      sheet(B, q(34), q(22), (u, v) => { const b = v * PI, a = u * TAU; return [sin(b) * sin(a) * 0.325, 0.93 + cos(b) * 0.18, 0.01 + sin(b) * cos(a) * 0.255]; }, { paint: DARK, closed: true });
+      yield* pause(slice);
+      yield* sheets(slice, B, q(34), q(22), (u, v) => { const b = v * PI, a = u * TAU; return [sin(b) * sin(a) * 0.325, 0.93 + cos(b) * 0.18, 0.01 + sin(b) * cos(a) * 0.255]; }, { paint: DARK, closed: true });
       round(B, 90, 9, (a, y) => hips(a, y, 0.056 + 0.003 * sin((y - BELT) * 90)), BELT + 0.045, BELT - 0.04, HIDE, { thick: 0.012, roll: 0.005 });
-      sheet(B, q(90), q(6), (u, v) => { const a = u * TAU, p = hips(a, BELT - 0.06 - 0.022 * sin(a + 0.6) + 0.03 * v, 0.062 + 0.004 * sin(v * PI)); return p; }, { paint: STRAP, closed: true, thick: 0.007 });
+      yield* pause(slice);
+      yield* sheets(slice, B, q(90), q(6), (u, v) => { const a = u * TAU, p = hips(a, BELT - 0.06 - 0.022 * sin(a + 0.6) + 0.03 * v, 0.062 + 0.004 * sin(v * PI)); return p; }, { paint: STRAP, closed: true, thick: 0.007 });
       if (fine) for (let i = 0; i < 22; i++) { const a = 0.4 + i / 21 * (TAU - 0.8), p = hips(a, BELT + 0.004, 0.064); ball(M, p[0], p[1], p[2], 0.0075, few, STEEL); }
       for (const a of [-0.98, 0.98]) { const p = hips(a, BELT + 0.004, 0.062); laid(M, p, [sin(a), 0, cos(a)], [0, 1, 0], brooch(0.05)); }
       // Two pouches at his right.
@@ -312,7 +323,7 @@
       yield* pause(slice);
       for (const [i, s] of [[0, 1], [1, -1]]) {
         const T = soft(trunk, "tasset" + i), K = plate(trunk, "tasset" + i), nu = q(80), nv = q(70);
-        sheet(K, nu, nv, (u, v) => { const a = lerp(0.42, 1.95, u), y = lerp(1.0, lerp(1.0, 0.56, torn(u, s * 3, 0.3)), v), p = hips(a, y, 0.028 + 0.007 * sin(a * 9 + s) * v + 0.0032 * link(u * nu, v * nv)); return [s * p[0], y, p[2]]; }, { from: [0, 0.8, 0], paint: mail(nu, nv) });
+        yield* sheets(slice, K, nu, nv, (u, v) => { const a = lerp(0.42, 1.95, u), y = lerp(1.0, lerp(1.0, 0.56, torn(u, s * 3, 0.3)), v), p = hips(a, y, 0.028 + 0.007 * sin(a * 9 + s) * v + 0.0032 * link(u * nu, v * nv)); return [s * p[0], y, p[2]]; }, { from: [0, 0.8, 0], paint: mail(nu, nv) });
         drape(T, q(56), q(36), (u, v) => { const a = lerp(0.3, 2.0, u), y = lerp(1.0, lerp(1.0, 0.36, torn(u, s * 7, 0.42)), v), p = hips(a, y, 0.01 + 0.014 * sin(a * 11 + s * 2) * v); return [s * p[0], y, p[2]]; }, RAG, LINER, null, [0, 0.8, 0]);
         // Long strips of hide over the mail, each its own length.
         for (let k = 0; k < 4; k++) {
@@ -332,7 +343,8 @@
       // The ram's skull: a long face on a ring, its horns curled round forward.
       const [, , , ry, rz] = HANGS[0], R = soft(trunk, "ram"), Q = plate(trunk, "ram");
       const FACE = table([[0, 0.012, 0.01], [-0.012, 0.05, 0.035], [-0.045, 0.071, 0.06], [-0.085, 0.076, 0.062], [-0.125, 0.056, 0.055], [-0.175, 0.041, 0.046], [-0.225, 0.037, 0.038], [-0.268, 0.03, 0.028], [-0.285, 0.006, 0.006]]);
-      sheet(R, q(74), q(70), (u, v) => {
+      yield* pause(slice);
+      yield* sheets(slice, R, q(74), q(70), (u, v) => {
         const w = u * 2 - 1, a = PI * w * lerp(0.6, 1, w * w), y = -0.285 * v, c = cos(a), x = sin(a) * FACE(y, 1), X = abs(x); let z = c * FACE(y, 2) * (c > 0 ? 1 : 0.6);
         if (c > 0) z += -0.04 * bell(hypot(X - 0.052, (y + 0.088) * 0.9), 0.02) + 0.012 * bell(X - 0.05, 0.02) * bell(y + 0.055, 0.012) - 0.026 * bell(X - 0.013, 0.008) * bell(y + 0.225, 0.028) + 0.006 * bell(x, 0.01) * bell(y + 0.16, 0.05);
         return [x, ry + y - 0.02, rz + 0.03 + z];
@@ -366,7 +378,7 @@
       const M = plate(trunk, "pauldron" + i), X = s * J.shoulderX;
       for (let k = 3; k >= 0; k--) {
         const lo = 0.5 + k * 0.34, hi = lo - 0.46;
-        sheet(M, q(56), q(18), (u, v) => {
+        yield* sheets(slice, M, q(56), q(18), (u, v) => {
           // Round the shoulder from before to behind, and from its top (`g` 0) down its outside.
           const f = lerp(-1.25, 1.25, u), notch = 0.05 * abs(sin(u * PI * 4.5)) ** 0.6 * (s < 0 ? 1.5 : 0.7), g = lerp(max(0.02, hi), lo + notch, v), r = 0.232 + 0.0042 * (3 - k) + 0.026 * v;
           return [X * 0 + s * (sin(g) * cos(f * 0.92) * r * 1.02 - 0.03), 1.515 + cos(g) * r * 0.98 - 0.045 * f * f, 0.012 + sin(f) * r * lerp(0.72, 1, sin(min(g, 1.5))) * 0.98];
@@ -383,18 +395,23 @@
       for (let i = 0; i < 9; i++) { const y = 0.42 - i * 0.041, r = CALF(y, 1) + 0.004; hoop(B, 0, y, -0.002, r, r + 0.006, 0.026 + 0.01 * hash(i, 2, 2), 0.011, (i & 1 ? 1 : -1) * (0.02 + 0.014 * hash(i, 1, 1)), i * 2.1, i % 3 === 1 ? HIDE : STRAP); }
       cuff(B, 0.515, 0.15, 0.085, 760, 0.05, 1); cuff(B, 0.155, 0.12, 0.03, 200, 0.026, 2);
       // The plate: five-sided, a knot cut in it, strapped on under the knee.
-      sheet(M, q(40), q(46), (u, v) => { const c = u * 2 - 1, w = v < 0.55 ? lerp(0.66, 0.74, v / 0.55) : lerp(0.74, 0.1, (v - 0.55) / 0.45), y = lerp(0.462, 0.245, v), a = c * w, r = CALF(y, 1) + 0.036 + 0.012 * (1 - c * c) - 0.003 * knot(u, 1 - v, 1.1, 0.12); return [sin(a) * r, y, cos(a) * r]; }, { from: [0, 0.36, 0], thick: 0.01, roll: 0.005, dent: 0.002, paint: (x, y, z, e, out, u, v) => { IRON(x, y, z, e, out); tint(out, 24, 18, 16, 0.8 * knot(u, 1 - v, 1.1, 0.12)); } });
+      yield* pause(slice);
+      yield* sheets(slice, M, q(40), q(46), (u, v) => { const c = u * 2 - 1, w = v < 0.55 ? lerp(0.66, 0.74, v / 0.55) : lerp(0.74, 0.1, (v - 0.55) / 0.45), y = lerp(0.462, 0.245, v), a = c * w, r = CALF(y, 1) + 0.036 + 0.012 * (1 - c * c) - 0.003 * knot(u, 1 - v, 1.1, 0.12); return [sin(a) * r, y, cos(a) * r]; }, { from: [0, 0.36, 0], thick: 0.01, roll: 0.005, dent: 0.002, paint: (x, y, z, e, out, u, v) => { IRON(x, y, z, e, out); tint(out, 24, 18, 16, 0.8 * knot(u, 1 - v, 1.1, 0.12)); } });
       if (fine) for (const s of [-1, 1]) for (const y of [0.435, 0.36]) { const a = s * 0.6, r = CALF(y, 1) + 0.046; ball(M, sin(a) * r, y, cos(a) * r, 0.0085, few, STEEL); }
       yield* pause(slice);
       // The foot: broad, five thick toes, a sole under it and straps across.
       const W = (z) => { const t = clamp((z + 0.1) / 0.31, 0, 1); return 0.062 + 0.036 * ramp(0.1, 0.8, t); }, H = (z) => { const t = clamp((z + 0.1) / 0.31, 0, 1); return lerp(0.15, 0.066, ramp(0.25, 0.85, t)); };
       const skinAt = (z, a, g) => { const c = cos(a); return [Math.sign(sin(a)) * abs(sin(a)) ** 0.8 * (W(z) + g), max(0.03, 0.045 + c * (c > 0 ? H(z) - 0.045 + g : 0.016)), z]; };
-      sheet(F, q(36), q(40), (u, v) => skinAt(lerp(-0.1, 0.2, v), u * TAU, v === 0 ? -0.04 : v === 1 ? -0.03 : 0), { paint: SKIN, closed: true });
+      yield* pause(slice);
+      yield* sheets(slice, F, q(36), q(40), (u, v) => skinAt(lerp(-0.1, 0.2, v), u * TAU, v === 0 ? -0.04 : v === 1 ? -0.03 : 0), { paint: SKIN, closed: true });
       for (let i = 0; i < 5; i++) { const x = lerp(-0.076, 0.074, i / 4), big = i === 2 ? 1 : 0.92, z = 0.2 - 0.02 * abs(i - 1.6) ** 1.3; rod(F, [[x * 0.9, 0.055, z - 0.05], [x, 0.06, z], [x * 1.04, 0.05, z + 0.042], [x * 1.05, 0.042, z + 0.058]], (t) => 0.0225 * big * sqrt(clamp(min(t + 0.4, (1 - t) * 3.2), 0.05, 1)), near ? 12 : few + 1, q(22), SKIN); if (fine) ball(F, x * 1.05, 0.056, z + 0.05, 0.0115, few + 1, (x, y, z, e, out) => put(out, 96, 82, 58, 0.8)); }
       const sole = (z) => W(z) + 0.022;
-      sheet(F, q(44), q(6), (u, v) => { const a = u * TAU, c = cos(a), z = 0.075 + c * 0.2, k = v < 0.02 || v > 0.98 ? 0.92 : 1; return [Math.sign(sin(a)) * min(abs(sin(a)) * 0.2, sole(clamp(z, -0.1, 0.24))) * k, 0.036 * (1 - v) + 0.001, 0.075 + c * 0.2 * k]; }, { paint: HIDE, closed: true });
-      sheet(F, q(44), 3, (u, v) => { const a = u * TAU, c = cos(a) * v; return [Math.sign(sin(a)) * min(abs(sin(a)) * 0.2, sole(clamp(0.075 + cos(a) * 0.2, -0.1, 0.24))) * v * 0.96, 0.036, 0.075 + c * 0.192]; }, { paint: STRAP, closed: true, from: [0, 0, 0.07] });
-      for (const [z, w, tilt] of [[0.0, 0.034, 0.3], [0.055, 0.03, -0.25], [0.105, 0.028, 0.22], [0.155, 0.026, -0.12]]) sheet(F, q(34), fine ? 5 : 3, (u, v) => { const a = lerp(-1.75, 1.75, u); return skinAt(z + (v - 0.5) * w + tilt * 0.12 * sin(a), a, 0.004 + 0.01 * sin(PI * v) ** 0.5); }, { paint: z === 0.055 ? HIDE : STRAP, from: [0, 0.02, z] });
+      yield* pause(slice);
+      yield* sheets(slice, F, q(44), q(6), (u, v) => { const a = u * TAU, c = cos(a), z = 0.075 + c * 0.2, k = v < 0.02 || v > 0.98 ? 0.92 : 1; return [Math.sign(sin(a)) * min(abs(sin(a)) * 0.2, sole(clamp(z, -0.1, 0.24))) * k, 0.036 * (1 - v) + 0.001, 0.075 + c * 0.2 * k]; }, { paint: HIDE, closed: true });
+      yield* pause(slice);
+      yield* sheets(slice, F, q(44), 3, (u, v) => { const a = u * TAU, c = cos(a) * v; return [Math.sign(sin(a)) * min(abs(sin(a)) * 0.2, sole(clamp(0.075 + cos(a) * 0.2, -0.1, 0.24))) * v * 0.96, 0.036, 0.075 + c * 0.192]; }, { paint: STRAP, closed: true, from: [0, 0, 0.07] });
+      yield* pause(slice);
+      for (const [z, w, tilt] of [[0.0, 0.034, 0.3], [0.055, 0.03, -0.25], [0.105, 0.028, 0.22], [0.155, 0.026, -0.12]]) yield* sheets(slice, F, q(34), fine ? 5 : 3, (u, v) => { const a = lerp(-1.75, 1.75, u); return skinAt(z + (v - 0.5) * w + tilt * 0.12 * sin(a), a, 0.004 + 0.01 * sin(PI * v) ** 0.5); }, { paint: z === 0.055 ? HIDE : STRAP, from: [0, 0.02, z] });
       for (let i = 0; i < F.verts.length; i += 3) { F.verts[i] *= 1.14; F.verts[i + 2] *= 1.14; }
       yield* pause(slice);
     }
@@ -412,7 +429,7 @@
         // Three plates down it, one over the next, each with its spikes.
         for (let k = 2; k >= 0; k--) {
           const top = 1.115 - k * 0.095, y0 = (v) => lerp(top, top - 0.115, v);
-          sheet(M, q(38), q(20), (u, v) => { const c = u * 2 - 1, y = y0(v) + 0.018 * c * c * (v - 0.2), a = c * 0.95, r = FORE(y, 1) + 0.034 + 0.008 * v; return [s * cos(a) * r, y, sin(a) * r]; }, { from: [0, top - 0.05, 0], paint: IRON, thick: 0.01, roll: 0.005, dent: 0.004 });
+          yield* sheets(slice, M, q(38), q(20), (u, v) => { const c = u * 2 - 1, y = y0(v) + 0.018 * c * c * (v - 0.2), a = c * 0.95, r = FORE(y, 1) + 0.034 + 0.008 * v; return [s * cos(a) * r, y, sin(a) * r]; }, { from: [0, top - 0.05, 0], paint: IRON, thick: 0.01, roll: 0.005, dent: 0.004 });
           for (const [c, v] of near ? [[-0.62, 0.45], [0, 0.35], [0.62, 0.45]] : [[-0.5, 0.45], [0.5, 0.45]]) {
             const a = c * 0.95, y = y0(v), r = FORE(y, 1) + 0.036, n = [s * cos(a), 0.12, sin(a)]; rod(M, [0, 0.4, 1].map((t) => [n[0] * (r + 0.046 * t), y + n[1] * 0.046 * t, n[2] * (r + 0.046 * t)]), (t) => 0.0145 * (1 - t) ** 0.9 + 0.0008, near ? 8 : few, near ? 7 : 4, STEEL);
           }
@@ -422,7 +439,7 @@
       // The hand, a fist about what runs along y through (0, 1, 0), its wrist toward +z: heavy knuckled fingers, a thick thumb.
       for (const [name, tight] of [["hand0", 0.62], ["hand1", 1]]) {
         const H = soft(hand, name);
-        sheet(H, q(44), q(32), (u, v) => { const a = u * TAU, b = v * PI, k = sin(b) ** 0.6; return [0.012 + sin(a) * k * 0.06, 1 + cos(b) * 0.098, 0.06 + cos(a) * k * 0.054]; }, { paint: SKIN, closed: true });
+        yield* sheets(slice, H, q(44), q(32), (u, v) => { const a = u * TAU, b = v * PI, k = sin(b) ** 0.6; return [0.012 + sin(a) * k * 0.06, 1 + cos(b) * 0.098, 0.06 + cos(a) * k * 0.054]; }, { paint: SKIN, closed: true });
         rod(H, [[0, 1, 0.05], [0, 1, 0.12], [0, 1, 0.19]], (t) => 0.08 * sqrt(max(0.02, 1 - (t * 1.1 - 0.1) ** 2)), near ? 20 : few + 3, q(20), SKIN);
         for (let i = 0; i < 4; i++) {
           const y = 1.072 - i * 0.047, r = 0.056 * tight, f = [0.94, 1.04, 1, 0.88][i], pts = [[0.03, lerp(1, y, 0.8), 0.078]];
@@ -441,7 +458,8 @@
       rod(M, [[0, Y(-0.33), 0], [0, Y(-0.3), 0], [0, Y(-0.265), 0]], (t) => 0.036 + 0.008 * sin(PI * t), few + 5, 6, STEEL);
       // The head's block about the haft, bevelled, a pin through it and rivets on its cheeks; the haft's end stands past it.
       const f = (t) => Math.sign(t) * abs(t) ** 0.22, CY = 0.545;
-      sheet(M, q(48), q(30), (u, v) => { const a = u * TAU, e = v * PI, k = abs(sin(e)) ** 0.16; return [0.056 * f(sin(a)) * k, Y(CY) + 0.082 * f(cos(e)), -0.03 + 0.088 * f(cos(a)) * k]; }, { paint: IRON, closed: true, dent: 0.004 });
+      yield* pause(slice);
+      yield* sheets(slice, M, q(48), q(30), (u, v) => { const a = u * TAU, e = v * PI, k = abs(sin(e)) ** 0.16; return [0.056 * f(sin(a)) * k, Y(CY) + 0.082 * f(cos(e)), -0.03 + 0.088 * f(cos(a)) * k]; }, { paint: IRON, closed: true, dent: 0.004 });
       for (const y of [0.09, -0.09]) rod(M, [[0, Y(CY + y - 0.012), 0], [0, Y(CY + y), 0], [0, Y(CY + y + 0.012), 0]], 0.041, few + 5, 5, STEEL);
       if (fine) for (const s of [-1, 1]) for (const [y, z] of [[0.052, -0.09], [-0.052, -0.09], [0.052, 0.025], [-0.052, 0.025], [0, -0.032]]) ball(M, s * 0.056, Y(CY + y), z, y ? 0.01 : 0.017, few + 1, STEEL);
       // The blade: a narrow neck out of the block, sweeping up to a point and down to a long beard, its edge bitten.
@@ -450,7 +468,8 @@
         const bite = w > 0.96 ? 0.03 * ramp(0.52, 0.72, noise(v * 17, 3, 1)) + 0.009 * hash(floor(v * 60), 2, 2) : 0; return [y, lerp(0.045, rim, w) + belly * w - bite];
       };
       const cut = (w, v) => fine ? knot((w - 0.2) / 0.55, (v - 0.12) / 0.72, 1.6, 0.06) : 0;
-      for (const s of [-1, 1]) sheet(M, q(74), q(96), (w, v) => {
+      yield* pause(slice);
+      for (const s of [-1, 1]) yield* sheets(slice, M, q(74), q(96), (w, v) => {
         const [y, z] = at(w, v), body = lerp(0.036, 0.017, ramp(0, 0.4, w)) * (1 - ramp(0.78, 1, w) * 0.94) * (1 - 0.8 * ramp(0.94, 1, abs(v * 2 - 1))); return [s * (body - 0.0045 * cut(w, v)), Y(y), z];
       }, { from: [-s, Y(0.5), 0.2], dent: 0.0015, paint: (x, y, z, e, out, w, v) => {
         const n = noise(y * 30, z * 30, 4), g = noise(y * 110, z * 26, 7), k = cut(w, v), edge = ramp(0.77, 0.83, w); put(out, 104, 100, 98, 0.5 + 0.42 * n + 0.28 * g); tint(out, 24, 20, 19, 0.85 * k); tint(out, 176, 170, 162, edge * (0.4 + 0.5 * g)); tint(out, 98, 64, 46, 0.34 * ramp(0.52, 0.78, noise(y * 13 + 7, z * 13, 2)) * (1 - 0.45 * edge)); tint(out, 84, 30, 22, 0.2 * edge * ramp(0.62, 0.72, noise(y * 24 + 3, z * 24, 9)));
@@ -534,25 +553,26 @@
   /** Puts `k` in the level that being `d` metres from the eye asks for, for one of the full size. */
   const detail = (k, d) => {
     const R = k.spiked;
+    grow(R, mesh);
     let level = R.level;
     while (level < 2 && d > FAR[level]) level++;
-    while (level > 0 && d < FAR[level - 1] * KEEP) level--;
+    while (level > R.finest && d < FAR[level - 1] * KEEP) level--;
     if (level === R.level) return;
     R.level = level;
     for (const w of R.wears) w.n.geometry = w.at[level];
   };
   /** An enemy `k` (scene-keep.js `foeWorld`) given his body under its root: `k.body` is his chest, `k.spiked` his rig. */
   const rig = (k) => {
-    const M = mesh.map((m) => m()), wears = [];
+    const M = standing(mesh), wears = [];
     const part = (name) => {
       // Its bare stuff on the part's own node, and its plate, which shines, on one under it.
       let n = null;
-      for (const kind of ["soft", "plate"]) if (M[0][name][kind]) { const at = M.map((m) => m[name][kind]), g = createNode(n ? { geometry: at[2] } : { geometry: at[2], quaternion: quat.create() }); if (n) addChild(n, g); else n = g; wears.push({ n: g, at }); }
+      for (const kind of ["soft", "plate"]) if (M[2][name][kind]) { const at = M.map((m) => m && m[name][kind]), g = createNode(n ? { geometry: at[2] } : { geometry: at[2], quaternion: quat.create() }); if (n) addChild(n, g); else n = g; wears.push({ n: g, at, name, kind }); }
       addChild(k.root, n); return n;
     };
     const pair = (name) => [part(name), part(name)], two = (name) => [part(name + 0), part(name + 1)], cloaks = [];
     for (let i = 0; i < PANELS; i++) cloaks.push(part("cloak" + i));
-    k.spiked = { now: Float64Array.from(REST), from: Float64Array.from(REST), swing: -1, cut: 0, amp: 0, look: 0, sway: 0, fly: 0, step: 0, level: 2, reel: 0, arms: 0, bob: 0, bobV: 0, wears, cloaks,
+    k.spiked = { now: Float64Array.from(REST), from: Float64Array.from(REST), swing: -1, cut: 0, amp: 0, look: 0, sway: 0, fly: 0, step: 0, level: 2, finest: finestOf(M), reel: 0, arms: 0, bob: 0, bobV: 0, wears, cloaks,
       pelvis: part("pelvis"), cloth: part("cloth"), chest: part("chest"), belly: part("belly"), head: part("head"), axe: part("axe"), tasset: two("tasset"), pauldron: two("pauldron"),
       upperArm: pair("upperArm"), forearm: two("forearm"), hand: two("hand"), thigh: pair("thigh"), shin: pair("shin"), foot: pair("foot"),
       hangs: HANGS.map(([name, on, x, y, z, long, back]) => ({ n: part(name), low: on === "pelvis", at: [x, y - JOINTS[on][1], z], long, back, x: 0, z: 0, dx: 0, dz: 0, vx: 0, vz: 0, fresh: true })) };

@@ -755,6 +755,8 @@
     };
     read.steps = steps;
     read.clear = entry.clear;
+    // Whether it stands already, for what can do without it until it does.
+    Object.defineProperty(read, "ready", { get: () => value !== null });
     return read;
   };
   // A finished mesh its builder keeps, packed (compact-geometry.js): what keeps it and every copy spread from it then

@@ -11688,6 +11688,7 @@
     keepScene.input = input;
     // The scenery is packed at idle, now everything stands (keep-pack.js).
     BL.keepPack.start(root);
+    if (renderer.kind !== "canvas2d") later.start("keep", LATER);
     keepScene.debug = {
       hud, camera, controls: pilot.controls, pilot, crew: people, cavemen: people ? people.cavemen : null,
       keep: { mayShow, bobCandles: (t) => bobCandles(scene, t), get scene() { return scene; }, get avatar() { return avatar; }, spawn: (kind, ahead = 6) => { const S = FOE_KINDS.get(kind), p = avatar && avatar.root.position; if (!S || !p) return false; const yaw = avatar.root.rotation.y; scene.foes.add({ ...S, chase: "near", post: { x: p.x + Math.sin(yaw) * ahead, z: p.z + Math.cos(yaw) * ahead, y: p.y - avatar.baseY, yaw: yaw + Math.PI } }); return true; }, get audio() { return audio; }, get ferry() { return scene && scene.ferry; }, get ships() { return scene && scene.ships; }, get wakes() { return scene && scene.wakes; }, foul: (i, x, z, yaw) => shipFoul(scene.ships[i], x, z, yaw, scene), board, helm: (i) => takeHelm(scene.fleet[i]), leaveHelm: () => leaveHelm(), strike: () => skyStrike(scene) }
@@ -11979,6 +11980,7 @@
   const update = (dt, elapsed) => {
     const s = scene;
     clock = elapsed;
+    later.frame();
     if (s.storjRain) s.storjRain.scroll(elapsed, false);
     snowUpdate(s, dt, elapsed);
     s.outpost.visible = Math.hypot(camera.position.x - L.OUTPOST.x, camera.position.z - L.OUTPOST.z) < OUTPOST_SEEN;
@@ -12293,6 +12295,7 @@
 
   const leave = () => {
     BL.keepPack.stop();
+    later.stop();
     helmUneyes();
     strike = null;
     if (scene && scene.cannon) { scene.cannon = null; quests.set("cannon", "tower"); }
@@ -12371,7 +12374,13 @@
     return { visibleNodes: nodes, allNodes: all(root), tweens: tweenCount(), targets: input.targetCount, ...fx.stats(), ...(remotes ? remotes.stats() : {}) };
   };
 
-  const buildSteps = function* () { yield* KM.buildSteps(); yield* CURSED.ship.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepLongship.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepGalleon.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepCannon.parts.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); BL.keepCannon.shot(); yield* BL.keepStall.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); BL.keepShipWarsModels.parts(); BL.keepShipWarsModels.far(); yield; for (const f of [0, 1]) { BL.keepShipWarsModels.ship(f); yield; } for (const k of Object.keys(SW.KINDS)) { BL.keepRing.mesh(KM.SHARD_HEX[k]); yield; } for (const size of ["large", "small"]) yield* BL.keepSpiked.mesh[size].steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); for (const level of BL.keepOgre.mesh) yield* level.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); for (const level of BL.keepFrey.mesh) yield* level.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepGunnar.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); for (const lite of [0, 1]) yield* BL.keepMage.mesh(lite).steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepMage.mesh(2).steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); };
+  // Old Gunnar keeps the shipyard and the Skull Ogre Cold Storj, 150 m and 1,250 m from where a visitor steps out of an
+  // arch, and their two nearer levels were a fifth of a phone's load. Arriving there he is given them after the first
+  // picture (keep-sculpt.js `later`), and anywhere else before it.
+  const finely = (ctx) => !!ctx?.place && ctx.place !== "islet" || new URLSearchParams(location.search).has("castle");
+  const awayFrom = (at) => Math.hypot(camera.position.x - at.x, camera.position.z - at.z), { later, nearerLevels } = BL.keepSculpt;
+  const LATER = [nearerLevels(BL.keepGunnar.mesh, () => awayFrom(scene.gunnar.node.position)), nearerLevels(BL.keepOgre.mesh, () => awayFrom(L.STORJ) - L.STORJ.r)];
+  const buildSteps = function* (ctx) { yield* KM.buildSteps(); yield* CURSED.ship.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepLongship.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepGalleon.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepCannon.parts.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); BL.keepCannon.shot(); yield* BL.keepStall.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); BL.keepShipWarsModels.parts(); BL.keepShipWarsModels.far(); yield; for (const f of [0, 1]) { BL.keepShipWarsModels.ship(f); yield; } for (const k of Object.keys(SW.KINDS)) { BL.keepRing.mesh(KM.SHARD_HEX[k]); yield; } for (const size of ["large", "small"]) yield* BL.keepSpiked.mesh[size].steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); for (const level of finely(ctx) ? BL.keepOgre.mesh : [BL.keepOgre.mesh[2]]) yield* level.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); for (const level of BL.keepFrey.mesh) yield* level.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); for (const level of finely(ctx) ? BL.keepGunnar.mesh : [BL.keepGunnar.mesh[2]]) yield* level.steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); for (const lite of [0, 1]) yield* BL.keepMage.mesh(lite).steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); yield* BL.keepMage.mesh(2).steps({ until: 0, budget: BL.buildTasks.SLICE_MS, work: 0 }); };
   const keepScene = BL.deferred.scene("keep", {
     // Voice zone: a land of its own, reached from the ₿IFRÖST chamber.
     voiceZone: "byzantine-keep",

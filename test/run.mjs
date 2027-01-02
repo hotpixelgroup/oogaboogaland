@@ -44185,6 +44185,32 @@ const keepStores = { name: "keep stores", why: "regression: the ships' other col
 } };
 scene("keep", { label: "keep combat parity", opts: { hosted: true, sampleAdvance: true }, query: `wip=keep&character=${KEEP_OOGA}&castle=1&weapons=1`, steps: [keepCombat] });
 // A phone lets the old place go before it builds the next, but never between the yard and the halls, whose link would close.
+// Who arrives by an arch is far from Old Gunnar and the Skull Ogre: their nearer levels wait for the first picture, and
+// must be on them by the time he comes near.
+scene("keep", { label: "far figures", query: `wip=keep&character=${KEEP_OOGA}&hubcache=release`, opts: { ...PHONE_SIZE, initScript: `(() => {
+    const mark = performance.mark.bind(performance);
+    performance.mark = (name, ...rest) => { if (name === "ooga:ready") window.__finerAtReady = [BL.keepGunnar, BL.keepOgre].map((who) => who.mesh.map((level) => level.ready)); return mark(name, ...rest); };
+  })()` }, steps: [{ name: "keep far figures", why: "regression: every visit to Valhodl built the close-up bodies of a shipwright 150 m off and an ogre 1,250 m off before its first picture, a fifth of a phone's wait", run: async (b) => {
+  const first = await b.evaluate("window.__finerAtReady");
+  record("keep far figures: only the far level of each is built before the first picture", JSON.stringify(first) === "[[false,false,true],[false,false,true]]", JSON.stringify(first));
+  const worn = `(() => { const K = BL.scenes.keep.debug.keep, near = BL.keepGunnar.mesh[0], on = new Set(); if (!near.ready) return false;
+    (function look(n) { on.add(n.geometry); n.children.forEach(look); })(K.scene.gunnar.node); const parts = Object.entries(near()).flatMap(([name, part]) => name === "cloth" ? [] : [part.soft, part.plate].filter(Boolean));
+    return parts.length > 20 && parts.every((g) => on.has(g)); })()`;
+  await b.evaluate(`(() => { const K = BL.scenes.keep.debug.keep, G = K.scene.gunnar.node, a = K.avatar.root.position, w = G.rotation.y; a.x = G.position.x + Math.sin(w) * 3; a.y = G.position.y + 0.2; a.z = G.position.z + Math.cos(w) * 3; })()`);
+  const wearing = await untilPage(b, worn, 15000);
+  record("keep far figures: Old Gunnar wears every part of his near level once a visitor stands before him", !!wearing, JSON.stringify(await b.evaluate(`({ ready: BL.keepGunnar.mesh.map((m) => m.ready), off: +Math.hypot(__ooga.camera.position.x - BL.scenes.keep.debug.keep.scene.gunnar.node.position.x, __ooga.camera.position.z - BL.scenes.keep.debug.keep.scene.gunnar.node.position.z).toFixed(1) })`)));
+  const ogre = await untilPage(b, "BL.keepOgre.mesh.every((m) => m.ready)", 15000);
+  record("keep far figures: the Skull Ogre's nearer levels follow in idle moments", !!ogre, String(ogre));
+} }] });
+scene("keephalls", { label: "far caves", query: `wip=keep&character=${KEEP_OOGA}&hubcache=release`, opts: { ...PHONE_SIZE, initScript: `(() => {
+    const mark = performance.mark.bind(performance);
+    performance.mark = (name, ...rest) => { if (name === "ooga:ready") window.__cavesAtReady = [BL.keepDraugr, BL.keepWarden].map((who) => who.mesh.map((level) => level.ready)); return mark(name, ...rest); };
+  })()` }, steps: [{ name: "keep far caves", why: "regression: every visit to the Keep's halls built the close-up bodies of the Draugr and Frost Wardens, nearly three kilometres off beneath Cold Storj, before its first picture", run: async (b) => {
+  const first = await b.evaluate("window.__cavesAtReady");
+  record("keep far caves: only the far level of each is built before the first picture", JSON.stringify(first) === "[[false,false,true],[false,false,true]]", JSON.stringify(first));
+  const later = await untilPage(b, "[BL.keepDraugr, BL.keepWarden].every((who) => who.mesh.every((m) => m.ready))", 15000);
+  record("keep far caves: their nearer levels follow in idle moments", !!later, String(later));
+} }] });
 scene("keep", { label: "keep link on a phone", opts: { hosted: true, sampleAdvance: true }, query: `wip=keep&character=${KEEP_OOGA}&castle=1&hubcache=release`, steps: [keepLink, keepPictures, keepFigures, keepStores, keepFog] });
 // The halls step out to the yard, their own neighbour, so the kept island's own changes stay out of the reading.
 const hallsMemory = { name: "keephalls memory", why: "regression: a phone arriving in the halls built every raider's ship, which the halls never show, and held half a million faces as objects through the upload", run: async (b) => {
