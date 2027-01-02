@@ -1389,7 +1389,8 @@
   const terrainController = TERRAIN_CACHE ? new AbortController() : null;
   // Its chunk downloads beside the account lookup and the first frame, not after them; boot's own load below takes
   // the same request, or retries a failed one.
-  const ISLAND_FIRST = ["hub", "drop", "orbit"].includes(Object.hasOwn(scenes, sceneId) ? sceneId : Object.keys(scenes)[0]);
+  const ON_ISLAND = ["hub", "drop", "orbit"];
+  const ISLAND_FIRST = ON_ISLAND.includes(Object.hasOwn(scenes, sceneId) ? sceneId : Object.keys(scenes)[0]);
   if (terrainController && ISLAND_FIRST) window.BL.deferred.load("terrain-cache")?.catch(() => {});
   const boot = async () => {
     // Terrain and static buildings have no account state. Start them during
@@ -1399,7 +1400,9 @@
     let first = Object.hasOwn(scenes, sceneId) ? scenes[sceneId] : scenes[Object.keys(scenes)[0]], place = routed && routed.place;
     if (!DEBUG && BL.arcadeCabinets.get(first.id)) { place = `cabinet:${first.id}`; first = scenes.arcade; }
     let terrainFill = null, terrainOptions;
-    if (terrainController && ISLAND_FIRST) {
+    // The saved island, or the Worker's, for a scene that stands on it. False once this page has gone.
+    const findGround = async () => {
+      if (!terrainController || !ON_ISLAND.includes(first.id)) return true;
       try {
         const ready = window.BL.deferred.load("terrain-cache"); if (ready) await ready;
         terrainOptions = window.BL.caves.islandOptions();
@@ -1408,16 +1411,18 @@
         // prepares the hub's other islands, collision trees and costumes.
         if (ctx.renderer.kind === "webgl2" && BL.terrainCache.stats.lastSource === "miss") {
           terrainFill = BL.terrainCache.fill(terrainController.signal, !KEEP_HUB)?.then(() => true, () => false);
-          // It began during the script's download, so little of its build is left to wait for. Drop and Orbit have
-          // nothing to build beside it.
-          if (terrainFill && !(TERRAIN_BESIDE && first === scenes.hub)) {
+          // It began during the script's download, so little of its build is left to wait for. Drop, Orbit
+          // and a page sent on to the hub have nothing to build beside it.
+          if (terrainFill && !(TERRAIN_BESIDE && ISLAND_FIRST && first === scenes.hub)) {
             if (await terrainFill && !destroyed) await BL.terrainCache.prepare(terrainOptions, first.id, terrainController.signal);
             terrainFill = null;
           }
         }
       } catch { /* A rejected opt-in build uses the ordinary path unless this page was destroyed. */ }
-      if (destroyed) { models.release(first.id, []); return; }
-    }
+      if (destroyed) { models.release(first.id, []); return false; }
+      return true;
+    };
+    if (ISLAND_FIRST && !await findGround()) return;
     let builtLandscape = false;
     if (first === scenes.hub && first.landscapeSteps) {
       try {
@@ -1445,13 +1450,15 @@
     if (first.prepare) {
       try {
         const redirect = await window.BL.buildTasks.measure(() => models.withScope(first.id, () => first.prepare(place, { ...ctx, signal: bootBuildController.signal }, first.id)));
-        if (redirect) ({ next: first, place } = landing({ redirect }));
+        // A room that sends its visitor on, a locked one of the Sphere's say, lands them on an island not looked for yet.
+        if (redirect) { ({ next: first, place } = landing({ redirect })); if (!ISLAND_FIRST && !await findGround()) return; }
       } catch {
         models.release(first.id, []);
         if (destroyed) return;
         first = scenes[Object.keys(scenes)[0]];
         place = null;
         window.BL.hud.toast("That place could not be opened · here is the island");
+        if (!ISLAND_FIRST && !await findGround()) return;
       }
       if (destroyed) { models.release(first.id, []); return; }
     }
