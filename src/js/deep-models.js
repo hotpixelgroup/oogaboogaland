@@ -115,19 +115,34 @@
   const web = M.cached(() => {
     const S = 1024, rand = mulberry32(1337), pts = [];
     for (let k = 0; k < 190; k++) pts.push([rand() * S, rand() * S]);
+    // Each point of the web wants the two nearest of these, round the sheet's edges: the points by the cell they lie in,
+    // and the cells looked at ring by ring until the next one out is farther than the second nearest found.
+    const CELL = 64, CELLS = S / CELL, cells = Array.from({ length: CELLS * CELLS }, () => []);
+    for (const [px, py] of pts) cells[Math.floor(py / CELL) * CELLS + Math.floor(px / CELL)].push(px, py);
+    const cellOf = (v) => ((Math.floor(v / CELL) % CELLS) + CELLS) % CELLS;
     const img = new ImageData(S / 2, S / 2);
     for (let y = 0; y < S / 2; y++) for (let x = 0; x < S / 2; x++) {
+      const r = Math.hypot(x / (S / 4) - 1, y / (S / 4) - 1), o = (y * S / 2 + x) * 4;
+      img.data[o] = 150; img.data[o + 1] = 238; img.data[o + 2] = 232;
+      // Past its faded edge the web has no light.
+      if (r >= 1) continue;
       const wx = x * 2 + Math.sin(y * 0.03) * 16 + Math.sin(y * 0.011 + 2) * 20, wy = y * 2 + Math.sin(x * 0.027 + 1) * 16;
       let a = 1e9, b = 1e9;
-      for (const [px, py] of pts) {
-        let dx = Math.abs(wx - px) % S, dy = Math.abs(wy - py) % S;
-        if (dx > S / 2) dx = S - dx;
-        if (dy > S / 2) dy = S - dy;
-        const d = dx * dx + dy * dy;
-        if (d < a) { b = a; a = d; } else if (d < b) b = d;
+      for (let ring = 0, cx = cellOf(wx), cy = cellOf(wy); ring <= CELLS / 2 && b > ((ring - 1) * CELL) ** 2 * (ring > 1); ring++) {
+        for (let j = -ring; j <= ring; j++) for (let i = -ring; i <= ring; i += Math.abs(j) === ring ? 1 : ring * 2 || 1) {
+          if (i === CELLS / 2 || j === CELLS / 2) continue;
+          const near = cells[((cy + j + CELLS) % CELLS) * CELLS + (cx + i + CELLS) % CELLS];
+          for (let k = 0; k < near.length; k += 2) {
+            let dx = Math.abs(wx - near[k]) % S, dy = Math.abs(wy - near[k + 1]) % S;
+            if (dx > S / 2) dx = S - dx;
+            if (dy > S / 2) dy = S - dy;
+            const d = dx * dx + dy * dy;
+            if (d < a) { b = a; a = d; } else if (d < b) b = d;
+          }
+        }
       }
-      const e = Math.sqrt(b) - Math.sqrt(a), v = Math.exp(-e * 0.16) * 0.9 + Math.exp(-e * 0.04) * 0.14, r = Math.hypot(x / (S / 4) - 1, y / (S / 4) - 1), o = (y * S / 2 + x) * 4;
-      img.data[o] = 150; img.data[o + 1] = 238; img.data[o + 2] = 232; img.data[o + 3] = 255 * v * clamp01((1 - r) / 0.28);
+      const e = Math.sqrt(b) - Math.sqrt(a), v = Math.exp(-e * 0.16) * 0.9 + Math.exp(-e * 0.04) * 0.14;
+      img.data[o + 3] = 255 * v * clamp01((1 - r) / 0.28);
     }
     const half = document.createElement("canvas");
     half.width = half.height = S / 2;
@@ -1239,16 +1254,17 @@
     }
     // How far the rock lies from the middle along the direction (`a`, `v`).
     const reach = (a, v) => {
-      const d = [Math.cos(a) * Math.cos(v), Math.sin(v), Math.sin(a) * Math.cos(v)];
+      const x = Math.cos(a) * Math.cos(v), y = Math.sin(v), z = Math.sin(a) * Math.cos(v);
       let best = 0;
       for (const [p, q, r] of v > 0.95 ? crown : bins[Math.floor(((a / TAU % 1) + 1) % 1 * cols)]) {
-        const e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], f = [r[0] - p[0], r[1] - p[1], r[2] - p[2]], h = [d[1] * f[2] - d[2] * f[1], d[2] * f[0] - d[0] * f[2], d[0] * f[1] - d[1] * f[0]], det = e[0] * h[0] + e[1] * h[1] + e[2] * h[2];
+        const px = p[0], py = p[1], pz = p[2], ex = q[0] - px, ey = q[1] - py, ez = q[2] - pz, fx = r[0] - px, fy = r[1] - py, fz = r[2] - pz;
+        const hx = y * fz - z * fy, hy = z * fx - x * fz, hz = x * fy - y * fx, det = ex * hx + ey * hy + ez * hz;
         if (Math.abs(det) < 1e-9) continue;
-        const u = -(p[0] * h[0] + p[1] * h[1] + p[2] * h[2]) / det;
+        const u = -(px * hx + py * hy + pz * hz) / det;
         if (u < 0 || u > 1) continue;
-        const k = [-p[1] * e[2] + p[2] * e[1], -p[2] * e[0] + p[0] * e[2], -p[0] * e[1] + p[1] * e[0]], w = (d[0] * k[0] + d[1] * k[1] + d[2] * k[2]) / det;
+        const kx = -py * ez + pz * ey, ky = -pz * ex + px * ez, kz = -px * ey + py * ex, w = (x * kx + y * ky + z * kz) / det;
         if (w < 0 || u + w > 1) continue;
-        const l = (f[0] * k[0] + f[1] * k[1] + f[2] * k[2]) / det;
+        const l = (fx * kx + fy * ky + fz * kz) / det;
         if (l > best) best = l;
       }
       return best || C.R * 1.02;
