@@ -27,7 +27,7 @@
 // A tab nobody has touched for IDLE_PAUSE_MS, shown or hidden, leaves the room (`paused`) and rejoins at its next input
 // or when it is looked at again (`idle`, heard by `subscribeIdle`, which game-net.js follows): every minute the room
 // and the games it wakes stay awake is billed, so a tab left open must not hold them all day. Hosting a live
-// screen capture with an audience in the local bedroom pilot defers the ordinary idle exit. In voice it is asked
+// screen capture with an audience in the local bedroom pilot or broadcasting a live drone defers idle exit. In voice it is asked
 // first (still-there.js), once nobody has touched it or spoken for VOICE_ASK_MS, and leaves VOICE_ANSWER_MS later
 // unless somebody does either: a visitor quietly listening looks the same as one who has gone.
 // The room's clock: `serverNow()` estimates it from the timestamps on `welcome` and `state`, keeping the
@@ -289,7 +289,8 @@
   // many are in chats through Ooga Chat's app and not on the island, each once (its `chat-online`, the welcome's
   // `chatOnline`). `subscribeChatMembers` hears each change of either.
   const CHAT_SUMMARY_FEATURE = "chat-summary-v1", CHAT_KEY = /^[A-Za-z0-9_-]{16}$/;
-  const CHATS_KEPT = 32, CHAT_COUNT_MAX = 1e6, CHAT_CONTROL = /[\u0000-\u001f\u007f]/;
+  const { CHATS_KEPT, LINK_MAX } = BL.chatPolicy;
+  const CHAT_COUNT_MAX = 1e6, CHAT_CONTROL = /[\u0000-\u001f\u007f]/;
   const chatMemberSubscribers = new Set();
   let chatMembersOn = false;
   const chatText = (v, max) => (typeof v === "string" && v.trim() && v.length <= max && !CHAT_CONTROL.test(v) ? v.trim() : "");
@@ -329,14 +330,14 @@
     resolved: offline.has("nosim") || offline.get("net") === "0" || location.protocol !== "http:" && location.protocol !== "https:",
     room: "off", pauseReason: "", selfId: 0, online: 0, released: null, loopEpoch: 0, zone: "outside", body: null, bodyKind: null, bodyName: null, hostId: 0, followers: 0, crewFollowers: 0, hostEpoch: 0, props: false, npcVersion: 0, doorway: false, pokerVoice: null, rail: new Set(), tableVoices: new Set(), tableOf: new Map(), tableListeners: 0,
     self: { x: NaN, y: NaN, z: NaN, zone: "" }, chatUnicode: false, privateChat: false, chalk: null, blendTo: null, blendT: 0, reactions: false, customHand: false, hand: false, handTone: 0, handEmoji: "",
-    voiceLinks: false, linkWants: new Set(), linkIncoming: new Set(), linked: new Set(), linkApp: Object.freeze([]), outdoorVoice: false, duel: false, placed: 0, audience: false, chats: false, call: false, clouds: NO_CLOUDS, chatMembers: new Map(), chatOnline: 0, chatPeople: Object.freeze([]),
+    voiceLinks: false, liveLinks: null, linkWants: new Set(), linkIncoming: new Set(), linked: new Set(), linkApp: Object.freeze([]), outdoorVoice: false, duel: false, placed: 0, audience: false, chats: false, call: false, clouds: NO_CLOUDS, chatMembers: new Map(), chatOnline: 0, chatPeople: Object.freeze([]),
     siteRoster: null, changingZone: false, voiceNearest: 0,
     // Voice on another device (voice-handoff.js): `voiceElsewhere` while the account speaks from Ooga Chat somewhere
     // else, as the room's welcome and its `voice-elsewhere` say; `voiceMoved` counts the times Ooga Chat took this
     // page's voice on the visitor's word there (`voice-moved`, which leaves voice here).
     voiceElsewhere: false, voiceMoved: 0 };
   if (cloudSeed) state.clouds = cloudSeed;
-  const REACT_FEATURE = "react-v1", LINK_FEATURE = "vlink-v1", LINK_MAX = 64, OUTDOOR_FEATURE = "outdoor-voice-v1", CALL_FEATURE = "call-v1";
+  const REACT_FEATURE = "react-v1", LINK_FEATURE = "vlink-v1", OUTDOOR_FEATURE = "outdoor-voice-v1", CALL_FEATURE = "call-v1";
   let travelling = false;
   // Each account can ask 64 others, but every account in the paged link store can ask the same player.
   const LINK_ACCOUNTS_MAX = 2048;
@@ -570,7 +571,7 @@
     if (room !== "live") { state.interactions = null; actionBatch = ""; }
     if (room !== "live") state.tessGuide = null;
     if (room !== "live") state.chatUnicode = state.privateChat = state.audience = state.chats = false;
-    if (room !== "live") { state.voiceLinks = false; state.linkWants.clear(); state.linkIncoming.clear(); state.linked.clear(); state.linkApp = linkApp(null); peersHeard = []; gensHeard = null; waitingVoice = null; }
+    if (room !== "live") { state.voiceLinks = false; state.liveLinks = null; state.linkWants.clear(); state.linkIncoming.clear(); state.linked.clear(); state.linkApp = linkApp(null); peersHeard = []; gensHeard = null; waitingVoice = null; }
     if (room !== "live") state.outdoorVoice = false;
     if (room !== "live") commonVoice = null;
     if (room !== "live") { chatMembersOn = false; if (state.chatMembers.size || state.chatOnline || state.chatPeople.length) { state.chatMembers.clear(); state.chatOnline = 0; state.chatPeople = NO_PEOPLE; chatMembersChanged(); } }
@@ -1399,6 +1400,9 @@
         if (!waitingVoice) hearVoice(list);
       }
     } else if (msg.t === "links") {
+      state.liveLinks = Array.isArray(msg.invites) ? msg.invites.slice(0, LINK_MAX).filter(s => s && typeof s.id === "string" &&
+        CHAT_KEY.test(s.id) && typeof s.key === "string" && /^[\w-]{1,64}$/.test(s.key) &&
+        typeof s.title === "string" && s.title.length <= 60 && typeof s.host === "string" && /^gh:[1-9]\d{0,15}$/.test(s.host)) : [];
       state.linkWants = linkIds(msg.wants); state.linked = linkIds(msg.mutual ?? msg.linked);
       state.linkIncoming = linkIds(msg.incoming, LINK_ACCOUNTS_MAX); state.linkApp = linkApp(msg.app);
       if (msg.refused === "full") BL.hud.toast("Too many voice links: break one first");
@@ -1481,7 +1485,7 @@
     }
     // Out of the room for good: nothing held to come back to. A move to another place keeps no key either.
     if (room !== "connecting" || travelling) resumeKey = "";
-    // Only a planned public crossing can keep the panel on screen. Set this
+    // Only a planned crossing can keep the panel on screen. Set this
     // before clearing peers notifies the panel. A failed dial ends the hold.
     state.changingZone = why === "travel" && room === "connecting" &&
       (state.room === "live" || state.changingZone);
@@ -1640,6 +1644,7 @@
       state.equipment = data.equipment === true;
       state.characterRepos = data.characterRepos === true;
       state.bedroomAccess = data.bedroomAccess === true;
+      state.oogaPlus = data.oogaPlus === true;
       state.openJoining = data.openJoining === true;
       // The Ember Den table keeping their chair since their page went (`until` on this page's clock), for held-seat.js.
       const seat = data.seat;
@@ -1688,7 +1693,8 @@
   const login = () => {
     if (!state.backend) return;
     const query = new URLSearchParams(location.search);
-    const next = query.get("goLive") === "1" ? "/?goLive=1" : query.get("listenChat") === "1" ? "/?listenChat=1" : "/";
+    const next = query.get("goLive") === "1" ? "/?goLive=1" : query.get("listenChat") === "1" ? "/?listenChat=1"
+      : query.get("oogaPlus") === "1" ? "/?oogaPlus=1" : "/";
     location.assign("/auth/login?next=" + encodeURIComponent(next));
   };
 
@@ -1907,7 +1913,8 @@
     if (pad && pad.activeAt > inputAt || voice && voice.spokeAt > inputAt) touched();
     const quiet = Date.now() - inputAt;
     if (!idle && new URLSearchParams(location.search).get("scene") !== "studio") {
-      if (!voice || !voice.enabled && !voice.joining) {
+      if (BL.gameplayCapture?.liveDrone) unask();
+      else if (!voice || !voice.enabled && !voice.joining) {
         unask();
         if (quiet >= IDLE_PAUSE_MS && !BL.bedroomMedia?.sharing) leaveIdle();
       } else if (quiet >= VOICE_ASK_MS) ask(VOICE_ASK_MS + VOICE_ANSWER_MS - quiet);

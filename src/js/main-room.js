@@ -35,7 +35,7 @@
       faces: [{ i: [0, 1, 2, 3], color: [255, 255, 255], emissive: 0.36 }],
       imageSurface: { canvas, version: 1, rect: [-x, -y, w, h], background: null, tessellated: false, smooth: true } };
   };
-  const connectedDesk = row => row.screenShare || row.laptop;
+  const connectedDesk = row => row.screenShare || row.laptop || row.roomScreen;
   const dress = (room, row, pieces = null, camera, size, interiors) => {
     const interactive = interiors || row.privatePreview;
     const l = row.layout, [dark, wood, cloth, trim] = palettes[l.palette];
@@ -116,7 +116,7 @@
         if (simple) {
           group.projector = BL.bedroomProjector.build(group.laptop, panel, picture, back);
           // A furnished study displays only the idle desktop, including in the editor.
-          if (!connectedDesk(row)) {
+          if (!row.screenShare && !row.laptop) {
             group.projector.on = true;
             group.projector.step();
           }
@@ -328,10 +328,32 @@
     bed.walkAt.z = bed.z - side * bed.sr;
   };
 
+  const read = async (path, headers) => {
+    const response = await fetch(path, { cache: "no-store", headers, signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error("Room list unavailable");
+    return response.json();
+  };
+  // Profiles and HQ share the public door list. An explicit refresh after a move always starts a new read.
+  let pendingRooms = null;
+  const publishedRooms = fresh => {
+    if (!fresh && pendingRooms) return pendingRooms;
+    const reading = read("/api/characters/published?rooms=1&unified=1", { "x-ooga-revisions": "1" })
+      .finally(() => { if (pendingRooms === reading) pendingRooms = null; });
+    pendingRooms = reading;
+    return reading;
+  };
+  // Match the map's occupied doors only. A hold names the visitor who reserved it.
+  const roomOf = async (login, current) => {
+    const shared = await BL.roomFeeds.read("rooms-v2", 15000);
+    if (!current()) return null;
+    const feed = shared || await publishedRooms(false);
+    return feed.rooms.find(row => !row.expiresAt && !row.daysAway && row.owner.toLowerCase() === login)?.key || null;
+  };
+
   // `showBed` redraws a bed after its `dressed` bedding is set or cleared.
   const create = (root, hq, viewed, holds, assignBeds, { renderer, camera, showBed, previewDoors }) => {
     const doors = new Map(), sites = new Map(), originals = new Map(), originalRooms = new Map(), visible = [], eligible = new Set();
-    const studies = [], rugs = new Map();
+    const studies = [], desks = [], rugs = new Map();
     displayed = sites;
     for (const door of hq.hangingSigns) doors.set(door.room.roomKey, door);
     let active = true, next = 0, request = 0, offset = 0, near = null, own = null, vacant = [];
@@ -410,15 +432,19 @@
       const occupied = item => own?.group?.interiors?.occupied?.(item) ||
         item === "bed" && !!(mattress?.sleeper || upper?.sleeper);
       const write = async data => {
+        const version = data.operation === "saveVersion" || data.operation === "removeVersion";
         if (!active || !editor || user !== BL.net.state.me?.login || key !== own?.key ||
-            profile && (!profile.current() || data.operation !== "select")) throw new Error("Room unavailable");
+            profile && (!profile.current() || data.operation !== "select" && !version)) throw new Error("Room unavailable");
         if (data.item && occupied(data.item) || data.changes && Object.keys(data.changes).some(occupied))
           throw new Error("Item occupied");
-        const reply = await fetch("/api/characters/repo/room", { method: "PUT", signal: AbortSignal.timeout(10000),
-          headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
+        const path = "/api/characters/repo/room";
+        const headers = { "content-type": "application/json" };
+        if (version) headers["x-obl-player"] = String(BL.net.state.me.id);
+        const reply = await fetch(version ? "/api/me/designs" : path, { method: version ? "POST" : "PUT",
+          signal: AbortSignal.timeout(10000), headers, body: JSON.stringify(version ? data.copy : data) });
         if (!reply.ok) throw new Error("Room changed");
-        const { library } = await reply.json();
-        if (!active || user !== BL.net.state.me?.login || key !== own?.key) throw new Error("Room changed");
+        const { library } = version ? await read(path + "?art=1") : await reply.json();
+        if (!active || user !== BL.net.state.me?.login || key !== own?.key || library?.room !== key) throw new Error("Room changed");
         if (profile?.current()) profile.saved(library);
         window.dispatchEvent(new Event("bedroom-update"));
         refresh();
@@ -918,11 +944,6 @@
       }
       if (expired && Date.now() >= retryAt) { retryAt = Date.now() + 10000; next = 0; }
     };
-    const read = async (path, headers) => {
-      const response = await fetch(path, { cache: "no-store", headers, signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error("Room list unavailable");
-      return response.json();
-    };
     // Use a fresh public list after an action. Otherwise share the island's read
     // and fetch private offers while the owner is inside or using the card.
     // A scheduled poll must not cancel the owner's pending preview.
@@ -940,7 +961,7 @@
         if (shared && BL.roomFeeds.at(shared) <= freshAfter) shared = null;
         // The room can take seconds to answer: ask the Worker only for a visitor still here.
         if (stale()) return;
-        const feed = preview ? BL.bedroomInteriors.fixture() : shared || await read("/api/characters/published?rooms=1&unified=1", { "x-ooga-revisions": "1" });
+        const feed = preview ? BL.bedroomInteriors.fixture() : shared || await publishedRooms(fresh || reporter || !!freshAfter);
         // `now` is the server's clock when the list was read, which for a shared one was a while ago.
         const { rooms, keys, now } = feed, readAt = shared ? BL.roomFeeds.at(shared) : Date.now(), around = JSON.stringify([rooms, keys, feed.vacant, feed.denReserved, feed.unifiedBedrooms]);
         let account = user === claimOf ? claim : null;
@@ -991,13 +1012,13 @@
           else visible.push(site);
         }
         originalRooms.clear();
-        studies.length = 0; rugs.clear();
-        hearthRoom = laptop = null;
+        studies.length = desks.length = 0; rugs.clear();
+        hearthRoom = null;
         denRoom = feed.denReserved ? null : undefined;
         login = user; ready = !!account; custom = !!account?.custom; backup = account?.backup; own = null;
         for (const [room, site] of seen) {
           // Only the Worker's grant may connect a study to shared media.
-          if (connectedDesk(site) && site.group?.laptop) laptop = site;
+          if (connectedDesk(site) && site.group?.laptop) desks.push(site);
           const props = site.group?.interiors;
           if (props?.sleepingBag) {
             studies.push(props);
@@ -1016,6 +1037,9 @@
           if (site.owner === login || site.occupant && site.occupant === login) own = site;
           sites.set(room, site); visible.push(site);
         }
+        // A poll renders before the next step. Keep an unchanged subscription
+        // so a viewer's folded bar does not gain a Room controls button.
+        if (laptop && !desks.includes(laptop)) laptop = null;
         if (editor && (editingRoom !== own?.room || !claim?.library || own?.owner !== login)) editor.dispose();
         else if (editor && ask) editor.sync(claim.library);
         if (changed) for (const bed of hq.mattresses) {
@@ -1134,6 +1158,21 @@
       }
       if (BL.petPresence?.home) BL.petPresence.visit(root, sites.get(closest), closest && viewed(closest) && holds(closest, p.x, feet, p.z, 0));
       const inHQ = zone === "hq" || zone === "hq-basement";
+      // An idle HQ 2 owner can watch a study they visit. Keep a live HQ 2
+      // capture across both floors even when it has no audience.
+      const study = inside && sites.get(inside);
+      const followStudy = study?.roomScreen && study.group?.laptop && !BL.bedroomMedia.roaming;
+      let nearest = Infinity;
+      laptop = null;
+      for (let i = 0; i < desks.length; i++) {
+        const desk = desks[i], r = desk.room;
+        if (desk.roomScreen && r !== inside) continue;
+        if (followStudy ? desk === study : desk.owner === login) { laptop = desk; break; }
+        if (feet < r.floor - .2 || feet > r.ceiling) continue;
+        const dx = p.x - r.x, dz = p.z - r.z;
+        const distance = r === inside ? -1 : dx * dx + dz * dz;
+        if (distance < nearest) { laptop = desk; nearest = distance; }
+      }
       // A lost repository link can hide the public listing while the
       // private session still identifies the owner's door.
       const assigned = BL.bedroomSession?.own;
@@ -1164,11 +1203,22 @@
       // The study has an owner-only rest. A visitor using an ordinary
       // bunk should never end the owner's share.
       const asleep = laptop?.bed ? laptop.group.interiors.sleeping() : laptop?.group.interiors?.ownerResting();
-      if (laptop) BL.bedroomLaptop.fold(laptop.group.laptop, !!asleep, dt);
+      if (laptop && !laptop.roomScreen) BL.bedroomLaptop.fold(laptop.group.laptop, !!asleep, dt);
       const deskOwner = !!laptop && laptop.owner === login;
       const stop = deskOwner && (!inHQ || sleeping || asleep) || asleep && BL.bedroomInteriors.preview;
       BL.bedroomMedia.step(stop ? null : laptop, camera, p, feet, showMedia, deskOwner);
-      laptop?.group.projector?.step(dt);
+      // The previous screen still needs to retract after switching rooms.
+      for (let i = 0; i < desks.length; i++) {
+        const desk = desks[i], group = desk.group;
+        // A share-capable study is an ordinary idle study until this
+        // particular desk has media, even if the visitor is elsewhere.
+        if (desk.roomScreen) {
+          const resting = !!group.interiors?.sleeping();
+          BL.bedroomLaptop.fold(group.laptop, resting, dt);
+          if (desk !== BL.bedroomMedia.playing) group.projector.on = !resting;
+        }
+        group.projector?.step(dt);
+      }
       for (let i = 0; i < visible.length; i++) {
         const site = visible[i];
         if (site.original) {
@@ -1392,5 +1442,5 @@
       originalRoom: kind => originalRooms.get(kind),
       get revision() { return revision; }, get warming() { return visible.some(site => site.warming); } };
   };
-  BL.mainRoom = { create, observed, dress };
+  BL.mainRoom = { create, observed, dress, roomOf };
 })();

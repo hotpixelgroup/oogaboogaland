@@ -121,6 +121,13 @@
   // Scene HUDs come and go, but the latest choice belongs to this page even when
   // storage is blocked. Only explicit panel changes update it; game hiding does not.
   let shared = null, live = null;
+  // An invitation at startup can defer a restored chat window without changing its saved layout.
+  let deferredPanel = null;
+  const deferRestore = (name) => {
+    if (deferredPanel === name) return;
+    deferredPanel = name;
+    live?.refresh();
+  };
   // Tabs a scene offers while it needs them (`offer`): the Ember Den's seat (`poker`) while seated in 3D.
   const offered = new Set();
   // Whether each offered tab was showing when last seen (`offers` in the saved layout): the next offer opens it, or
@@ -157,12 +164,12 @@
     // where the room speaks its audience protocol (cloud-panel.js), so an older backend keeps the panels it had.
     const available = (name) => NAMES.includes(name) && (name === "cloud" ? !!BL.cloudPanel && BL.cloudPanel.available()
       : name === "poker" ? offered.has(name) : name !== "players" && name !== "chat" || !!BL.net.state.me);
-    const isOpen = (w) => !folded && w.open && available(w.tab);
+    const isOpen = (w) => !folded && w.open && w.tab !== deferredPanel && available(w.tab);
     // On a phone the drawer owns the selected panel. Desktop windows keep their saved positions.
     const apart = () => !phone.matches;
     const ownerOf = (name) => windows.find((w) => (w === main || apart()) && w.tab === name && (w.open || w.rect || w.kept));
-    // Compare the clipped window bodies, whose size is independent of their scrolling contents. On equal
-    // bottoms the frontmost window wins, so the controls stay reachable even in a stack of identical windows.
+    // Ooga Chat gets the footer whenever visible. Otherwise compare the people lists' clipped bottom edges,
+    // independent of their scrolling contents. The frontmost list wins a tie.
     const footer = document.getElementById("account");
     const hosts = panels.filter((p) => ["players", "roster", "cloud"].includes(p.dataset.panel));
     const placeFooter = () => {
@@ -176,6 +183,7 @@
         if (!apart()) { best = panel; break; }
         const r = w.body.getBoundingClientRect(), edge = Math.min(r.bottom, b.y + b.height);
         if (edge <= Math.max(r.top, b.y) || r.right <= b.x || r.left >= b.x + b.width || !r.width) continue;
+        if (w.tab === "cloud") { best = panel; break; }
         const z = windows.indexOf(w);
         if (edge > bottom || edge === bottom && z > layer) { best = panel; bottom = edge; layer = z; }
       }
@@ -361,6 +369,7 @@
     };
     const select = (w, name, viewed = false) => {
       if (!available(name)) return;
+      if (name === deferredPanel) deferredPanel = null;
       w = ownerOf(name) || w; folded = false;
       w.tab = name; w.open = true; w.node.dataset.open = "true";
       refresh(); front(w); save();
@@ -544,7 +553,7 @@
       refresh();
     };
     const api = {
-      setPlaying,
+      setPlaying, refresh,
       windowTop(x) { return ceiling(viewport(), "free", x); },
       setBanner(foot, corner, edge) {
         if (foot === banner.foot && corner === banner.corner && edge === banner.edge) return false;
@@ -620,5 +629,5 @@
   const closePanel = (name) => { if (live) live.closePanel(name); };
   // Offers or takes back a scene's own tab on the live sheet (poker-seated.js's `poker`).
   const offer = (name, on, open) => { if (live) live.offer(name, on, open); else if (on) offered.add(name); else offered.delete(name); };
-  BL.sheet = { create, visible, setBadge, note, unnote, watchViews, attending, selectTab, names, unread, closePanel, offer, notices: noticeList, subscribeNotices, acknowledge };
+  BL.sheet = { create, visible, setBadge, note, unnote, watchViews, attending, selectTab, names, unread, closePanel, deferRestore, offer, notices: noticeList, subscribeNotices, acknowledge };
 })();

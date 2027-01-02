@@ -1,7 +1,7 @@
 // Who is in each private room, its door leaves and its host's invitations.
 // Every room stands unlocked until the host of its table makes the game private. Walking up to an unlocked door asks the
 // server for entry. The game itself is played at the room's own table as at any live one (scene-poker.js `stepSuite`),
-// and the first to sit who may open a game (worker/src/poker-hosting.js) sets it up in the public tables' rules dialog.
+// and the first player the table admits as host sets it up in the public tables' rules dialog.
 (() => {
   "use strict";
   const BL=window.BL;
@@ -81,7 +81,7 @@
       if(inside===active){
         if(closed()?.tourney){head("Tournament under way");element("p","The seats are closed until it ends. You can stay and watch.");return;}
         head("No game here yet");
-        element("p","Ooga Booga team members and premium members can start a game. Once one does, anyone in the room can take a seat.");
+        element("p","Once a host starts a game, anyone in the room can take an open seat.");
         return;
       }
       element("p","The door is locked. The host can send you an invitation link or add you to the guest list.");
@@ -94,7 +94,11 @@
     };
     const open=i=>{active=i;if(!dialog.open)dialog.showModal();render();};
     const heard=msg=>{
-      if(!msg){BL.gameplayCapture.pause();stop();for(const v of views){v.admitted=v.host=v.guest=false;v.locked=null;}return;}
+      if(!msg){
+        if(net.state.changingZone)BL.gameplayCapture.crossing();
+        else BL.gameplayCapture.pause();
+        stop();for(const v of views){v.admitted=v.host=v.guest=false;v.locked=null;}return;
+      }
       if(msg.index>=rooms.length)return;
       if(msg.error){
         // The door was asked as the visitor walked up, and is asked again while they stand there.
@@ -110,7 +114,7 @@
         if(msg.confirmed==="redeem"){invitation=null;if(active===msg.index)command("enter");}
         else status.textContent="Guest access updated.";
       }else if(Number.isInteger(msg.revision)){
-        if(msg.index===inside && (msg.locked!==false || !msg.admitted))BL.gameplayCapture.pause();
+        if(msg.index===inside && (typeof msg.locked!=="boolean" || !msg.admitted))BL.gameplayCapture.crossing();
         const prev=views[msg.index];views[msg.index]=msg;
         if(inviteDue && msg.index===inside && msg.host && msg.locked){inviteDue=false;inviting=true;open(inside);}
         else if(msg.index===active){
@@ -230,7 +234,7 @@
       // That room as the server tells it: whether its table has or had a game this session (`table`), and whether this
       // visitor may open one (`mayHost`).
       get view(){return inside>=0?views[inside]:NOWHERE;},
-      get gameplayPublic(){return inside<0 || this.admitted>=0 && this.view.locked===false;},
+      get gameplayReady(){return inside<0 || this.admitted>=0 && typeof this.view.locked==="boolean";},
       // The host's invitations: opened now, or once the door of the game just set up has locked.
       invite(){if(inside<0)return;if(views[inside].host && views[inside].locked){inviting=true;open(inside);}else hud.toast("Make the game private in Table rules to invite players.");},
       inviteNext(){inviteDue=true;},

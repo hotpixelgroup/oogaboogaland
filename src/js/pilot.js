@@ -317,8 +317,8 @@
     let petFollowing = false;
     // The pet branch takes every pointer before interact.js sees it, so it reads a two-finger pinch itself;
     // its gesture ids are negative, apart from interact.js's wheel ids.
-    const petFingerA = { id: -1, x: 0, y: 0 }, petFingerB = { id: -1, x: 0, y: 0 };
-    let petDragX = 0, petDragY = 0, petPinchDist = 0, petPinchGesture = 0, petZoomSpent = null;
+    const petFingerA = { id: -1, x: 0, y: 0, at: 0 }, petFingerB = { id: -1, x: 0, y: 0, at: 0 };
+    let petDragX = 0, petDragY = 0, petPinchDist = 0, petPinchGesture = 0, petZoomSpent = null, petTook = false;
     const petPinch = (e) => {
       const a = petFingerA, b = petFingerB;
       const f = a.id === e.pointerId ? a : b.id === e.pointerId ? b : null;
@@ -326,8 +326,13 @@
       // A finger already down when the ride began is taken up at its first move, which turns nothing.
       if (e.type === "pointerdown" || !f && e.type === "pointermove" && e.buttons) {
         const free = f || (a.id < 0 ? a : b.id < 0 ? b : null);
-        if (free) { free.id = e.pointerId; free.x = e.clientX; free.y = e.clientY; }
+        if (free) {
+          free.id = e.pointerId; free.x = e.clientX; free.y = e.clientY;
+          free.at = e.type === "pointerdown" ? e.timeStamp : -Infinity;
+          if (e.type === "pointermove" || e.pointerType === "touch") canvas.setPointerCapture(e.pointerId);
+        }
       } else if (f && e.type === "pointermove") {
+        f.at = -Infinity;
         petDragX = e.clientX - f.x; petDragY = e.clientY - f.y;
         f.x = e.clientX; f.y = e.clientY;
       } else if (f) f.id = -1;
@@ -374,6 +379,8 @@
     const aimCorrection = quat.create(), aimScreenRay = new Float64Array(3);
     let overheadFov = BASE_FOV, overheadStartOrtho = 0, overheadStartScale = 0;
     const reticle = document.getElementById("weapon-reticle");
+    // Asked every frame. Written only as it changes: the browser works the page's styles out again after a write, the same or not.
+    const hideReticle = (on) => { if (reticle.hidden !== on) reticle.hidden = on; };
     const targetHit = { node: null, owner: null, x: 0, y: 0, z: 0, distance: 0, type: "object" };
     const assistedTargetHit = { node: null, owner: null, x: 0, y: 0, z: 0, distance: 0, type: "object" };
     const assistedTargetScreen = { x: 0, y: 0 }, aimProjection = new Float64Array(3), aimCenter = new Float64Array(3);
@@ -745,7 +752,7 @@
         resetPointer();
         if (restore && armed()) focusAim(!!navigator.userActivation?.isActive);
       }
-      reticle.hidden = on || !armed();
+      hideReticle(on || !armed());
     };
     const captureAimEntry = (cave) => {
       const p = bodyOrigin(cave), up = camera.up || cursorUp;
@@ -786,7 +793,7 @@
       else if (!overhead && overheadActive) overheadExit = overheadMix;
       overheadActive = overhead;
       if (!combat) overheadMix = overheadExit = 0;
-      reticle.hidden = menuOpen || !combat;
+      hideReticle(menuOpen || !combat);
       if (!combat) setCombatTooltip(null);
       if (!overhead && !overheadExit) resetAssist();
       const cursorFocused = softAimFocused || document.pointerLockElement === canvas;
@@ -835,7 +842,7 @@
       }
       aimCave = cave;
       clearFeedback();
-      reticle.hidden = menuOpen || !combat;
+      hideReticle(menuOpen || !combat);
       if (!cave) { peekTarget = peekMix = 0; return; }
       centeredCarry = false;
       carryExitMode = 0;
@@ -1573,19 +1580,40 @@
       else if (e.buttons & ~2 || e.button >= 0 && e.button !== 2
         || e.target !== canvas && e.button === 2 && (e.type === "pointerdown" || e.type === "pointermove" && (e.buttons & 2))) clearRightGesture();
     };
+    const turnPet = (dx, dy) => {
+      if (!petView.third) petView.turn(-dx * .004, -dy * .004);
+      else {
+        orbit.tYaw -= dx * 4e-3;
+        orbit.tPitch = clamp(orbit.tPitch + dy * 3.5e-3, TRAILING_PITCH[0], TRAILING_PITCH[1]);
+      }
+    };
     const aimPointer = (e) => {
+      // interact.js hears nothing while the pet view takes the pointers, so it first lets go of the fingers it holds:
+      // one lifted unheard would make the next single finger a pinch.
+      const takes = petCamera() && !menuOpen && active;
+      if (takes && !petTook) input.reset();
+      petTook = takes;
+      // A pet is steered by the same stick, from the same corner of the view as interact.js gives it on foot.
+      if (takes && e.type === "pointerdown" && e.pointerType === "touch") {
+        if (petFingerA.id >= 0 && BL.controls.staleTouch(canvas, petFingerA.id, e)) petFingerA.id = -1;
+        if (petFingerB.id >= 0 && BL.controls.staleTouch(canvas, petFingerB.id, e)) petFingerB.id = -1;
+        if (petFingerA.id < 0 || petFingerB.id < 0) petPinchDist = 0;
+        const held = petFingerA.id >= 0 ? petFingerA : petFingerB.id >= 0 ? petFingerB : null;
+        const first = held ? null : BL.controls.unland(e);
+        if (first) { canvas.setPointerCapture(first.pointerId); petFingerA.id = first.pointerId; petFingerA.x = first.clientX; petFingerA.y = first.clientY; }
+        else if (!(held && BL.controls.pinchPair(e.timeStamp - held.at, e.clientX - held.x, e.clientY - held.y))
+          && BL.controls.land(e)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      }
       // Fingers are tracked with the menu open too, so one lifted under it frees its slot.
       const pinching = petCamera() && active && e.pointerType !== "mouse" && petPinch(e);
-      if (petCamera() && !menuOpen && active) {
-        if (!pinching && e.type === "pointermove" && (e.buttons || document.pointerLockElement === canvas)) {
+      if (takes) {
+        const turns = !pinching && e.type === "pointermove" && (e.buttons || document.pointerLockElement === canvas);
+        if (turns) {
           // A finger's own travel: a touch screen's browser may report none.
-          const finger = e.pointerType !== "mouse", dx = finger ? petDragX : e.movementX, dy = finger ? petDragY : e.movementY;
-          if (!petView.third) petView.turn(-dx * .004, -dy * .004);
-          else {
-            orbit.tYaw -= dx * 4e-3;
-            orbit.tPitch = clamp(orbit.tPitch + dy * 3.5e-3, TRAILING_PITCH[0], TRAILING_PITCH[1]);
-          }
+          const finger = e.pointerType !== "mouse";
+          turnPet(finger ? petDragX : e.movementX, finger ? petDragY : e.movementY);
         }
+        if (e.pointerType === "touch" && BL.controls.driving()) BL.controls.markLook(turns ? e.clientX : null, e.clientY);
         e.preventDefault(); e.stopImmediatePropagation(); return;
       }
       if (!active || externalControl || e.pointerType !== "mouse") return;
@@ -2772,7 +2800,7 @@
       return player() ? crew.playerAction() : !!ctx.onFreeAction && ctx.onFreeAction();
     };
     // Held it climbs, clicked it acts; both mouse buttons on the canvas walk
-    const controls = createControls({ move: document.getElementById("joy-move"), boost: hud.el.act, chord: canvas, onAction: action, pressActions: true, tabNavigation: true, thumbs: true, shooter: () => petCamera() ? false : externalCombat ? externalCombat() : armed(), canDescend: () => !!fly });
+    const controls = createControls({ move: document.getElementById("joy-move"), runs: true, boost: hud.el.act, chord: canvas, onAction: action, onDrag: (e, dx, dy) => { if (active && !menuOpen && !externalControl) input.orbitBy(e, dx, dy); }, pressActions: true, tabNavigation: true, thumbs: true, shooter: () => petCamera() ? false : externalCombat ? externalCombat() : armed(), canDescend: () => !!fly });
     window.addEventListener("keydown", aimKey, true);
     // Shoulder is a stop for the whole gesture, including momentum. Input's
     // wheel/pinch id is authoritative; callers without one use a quiet gap or reversal.
@@ -2811,6 +2839,9 @@
         if (dx || dy) resumePose();
         if ((dx || dy) && hud.fadeDetachedName) hud.fadeDetachedName();
         if (birdsEye()) { moveOverheadPointer(dx, dy); return; }
+        // Only a thumb on a button brings a pet's view here (interact.js): the canvas's own drags are `aimPointer`'s.
+        if (petCamera()) { turnPet(dx, dy); return; }
+        dx *= BL.interact.lookGain; dy *= BL.interact.lookGain;
         const cave = player();
         if (syncLyingView(cave)) {
           if (dx || dy) releaseCursorAim();
@@ -4292,7 +4323,7 @@
         // Held propulsion lets go too: readInput, which would see its key released, does not run while inactive.
         crew.steer(0, 0, 0, 0, 0); crew.thrust(false); crew.holdRocketJump(false);
       }
-      reticle.hidden = menuOpen || !value || !armed();
+      hideReticle(menuOpen || !value || !armed());
     };
     const dispose = (keep = false) => {
       stopPet();
@@ -4483,7 +4514,7 @@
       }
       if (looking()) rows.push(H.row(touch ? [] : BL.controls.shortcutKeys("escape"), "Back to your Ooga (or just move)", touch ? "Left stick" : ""));
       if (cave) {
-        if (!touch) rows.push(H.row(["shiftleft"], "Run"));
+        rows.push(H.row(touch ? [] : ["shiftleft"], "Run", touch ? "Left stick, past its ring" : ""));
         rows.push(H.row(touch ? [] : [" "], hud.el.act.textContent.trim() || "Jump / use nearby object", touch ? "Action button" : ""));
         if (!firstOnly && !ctx.combatOnly?.() && (weaponViewReady(cave) || seatCombatReady(cave))) add("view", "Toggle view control", "View button");
         if (!touch && !firstOnly && armed()) rows.push(H.row([], "Zoom / aim", "Hold right mouse click"));

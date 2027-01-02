@@ -140,12 +140,16 @@
   const FURS = ["#d98a2e", "#cc7f28", "#c98936", "#e09a40", "#c27a24", "#d4913a"];
   // A character's look overrides the hashed skin, hair and fur and carries its
   // flags into the traits; its dress hooks go to models.buildCaveman.
-  const traitsFor = (name, display = "", preview = false, local = false) => {
-    const { fnv1a, mulberry32 } = BL.math, character = get(name), seed = seedOf(name);
-    const look = character?.look || {};
+  const traitsFor = (name, display = "", preview = false, local = false, character = get(name)) => {
+    const { fnv1a, mulberry32 } = BL.math;
+    // A GitHub listener can have a profile before the island meets them.
+    // Give a hidden listener the same stock face without registering a body.
+    const look = character?.look || (!character && visibility.hidden(name) ? { filtered: true } : {});
+    if (look.filtered) name = character?.handle || name.toLowerCase();
+    const seed = seedOf(name);
     const slim = look.build === "slim";
     const rand = mulberry32(fnv1a(seed));
-    const sculpted = !character?.baked && (character?.generated || character?.met || character?.studio || (!character && preview));
+    const sculpted = !character?.baked && (character?.generated || character?.met || character?.studio || (!character && (preview || look.filtered)));
     // Signed-out players can have a local roster entry without a character file.
     // Keep the old range for scenery and authored characters.
     const defaultBuild = sculpted || (!character && local);

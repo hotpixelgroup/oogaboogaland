@@ -9,7 +9,7 @@ import * as studioPolicy from "../src/studio-policy.js";
 import { sha256Hex } from "../src/crypto.js";
 import { getPlayer } from "../src/db.js";
 import { islandMotion } from "../src/island-motion.js";
-import { MOST } from "../src/partition-policy.js";
+import { MOST, homeSeats } from "../src/partition-policy.js";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -36,7 +36,7 @@ const host = ({ name = "island", stored: seed = {}, unreadable = [], failReads =
     .replace(/import\s+[\s\S]*?from\s+"[^"]+";/g, "")
     .replace("export class Room", "class Room") + "\nglobalThis.Room = Room;";
   const context = {
-    ...protocol, ...studioPolicy, sha256Hex, getPlayer, islandMotion, MOST, sfuClient: () => null, readFeed: async (kind) => `{"${kind}":[]}`,
+    ...protocol, ...studioPolicy, sha256Hex, getPlayer, islandMotion, MOST, homeSeats, sfuClient: () => null, readFeed: async (kind) => `{"${kind}":[]}`,
     // A numbered home's seat directory, which has a seat for everybody here.
     splitIsland: env => env.MOVEMENT_HOST === "partitioned", venueName: () => null,
     socketHome: () => ({ verify: async () => true, changed(p) { p.seat = { until: Infinity }; }, deadline: () => Infinity, tick: async () => {} }),
@@ -632,7 +632,13 @@ test("only a live publisher's bounded camera rides poses and stale controls expi
   assert.equal(last(),undefined);
   assert.equal(pose([...sample.slice(0,-1),121]), undefined);
   assert.equal(pose([...sample.slice(0,12),101,0,0]), undefined);
-  assert.equal(pose([0,5511,0,0,0,0,0]), undefined);
+  const parked = [0,9000,0,0,0,0,0];
+  assert.deepEqual(Array.from(pose(parked)), parked, "a parked drone can be more than 55 m from its host");
+  r.webSocketMessage(a, JSON.stringify({ t:"zone", name:"repos" }));
+  assert.deepEqual(Array.from(pose(parked)), parked, "Merge Rock shares the Mainland flight area");
+  r.webSocketMessage(a, JSON.stringify({ t:"zone", name:"outside" }));
+  assert.equal(pose([0,9000,0,0,0,1,170]), undefined, "legacy mounts keep their reach");
+  assert.equal(pose([0,40001,0,0,0,0,0]), undefined, "the absolute pose bounds still apply");
   assert.deepEqual(Array.from(pose(sample)), sample);
   h.advance(810);
   assert.equal(r.stateOf([p],"main").cameras, undefined);
@@ -665,6 +671,8 @@ test("rule: a numbered home takes the 64 players the directory may send it whate
     for (let id = 1; id <= most; id++) assert.equal((await h.join(r, id, "a")).closed, null);
     assert.equal(r.players.size, most);
     assert.equal(r.worldView().maxPlayers, most);
+    // The Inspector shows the seats the directory fills.
+    assert.equal(r.inspectState(false).maxPlayers, name === "island:1" && seats === "64" ? 64 : 32);
     assert.equal((await h.join(r, 999, "a")).closed.reason, "full", name + " " + seats);
     // Both voice sessions of everybody there can wait for a Realtime that stopped answering, and one more cannot.
     r.cleanupJobs = [...r.players.values()].flatMap(p => [p.voice.pub = "pub-" + p.id, p.voice.sub = "sub-" + p.id].map(session => ({ session, mids: ["0"] })));

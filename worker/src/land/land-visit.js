@@ -1,13 +1,23 @@
-// Only the staging Worker includes this parser-blocking script, before the
+// Only the reviewed route includes this parser-blocking script, before the
 // ordinary page boots. Let the route, assets and renderer start in ₿IFRÖST.
 (() => {
   "use strict";
   /* LAND_WIRE */
   const release = document.currentScript.dataset;
-  const until = Number(release.until) * 1000;
-  const path = "/x/breakwater", origin = "https://breakwater-staging.wickedsmartbitcoin.workers.dev";
-  if (location.pathname !== path || !/^[a-f0-9]{64}$/.test(release.release) || !Number.isSafeInteger(until)) return;
-  const destination = { id: "breakwater", path, origin, file: "land-breakwater-" + release.release + ".html" };
+  // An old chamber may still have the previous script tag. Leave it in
+  // ₿IFRÖST rather than constructing a visit with missing terms.
+  if (!release.visit || !/^[a-f0-9]{64}$/.test(release.consent)) {
+    history.replaceState(history.state, "", "/bifrost");
+    return;
+  }
+  const info = JSON.parse(decodeURIComponent(release.visit));
+  const persistent = info.voice === true && release.until === "0";
+  const until = persistent ? Number.MAX_SAFE_INTEGER : Number(release.until) * 1000;
+  const path = "/x/" + info.id, origin = release.origin;
+  const sceneryBytes = Number(release.scenery);
+  if (!origin || location.pathname !== path || !/^[a-f0-9]{64}$/.test(release.release) || !Number.isSafeInteger(until)) return;
+  const destination = { id: info.id, path, origin, consent: release.consent,
+    file: "land-" + info.id + "-" + release.release + ".html" };
   history.replaceState(history.state, "", "/bifrost");
 
   function element(parent, tag, id, text, style) {
@@ -36,7 +46,7 @@
   function visit(BL, pilot) {
     const handle = pilot?.player?.traits.name, account = BL.net.state.me?.id;
     if (!account || !handle || BL.net.ownCharacter()?.handle !== handle || Date.now() >= until) {
-      BL.hud.toast("Open Breakwater with your own Ooga during the test window.");
+      BL.hud.toast("Open " + info.name + " with your own Ooga during the invitation window.");
       return;
     }
     history.replaceState(history.state, "", path);
@@ -46,27 +56,32 @@
     const consent = element(document.body, "dialog", "land-consent", "", "modal");
     consent.setAttribute("aria-labelledby", "land-title");
     const head = element(consent, "div", "", "", "panel-head");
-    element(head, "h2", "land-title", "Visit Breakwater?");
+    element(head, "h2", "land-title", "Visit " + info.name + "?");
     const cancel = element(head, "button", "", "×", "modal-close");
     cancel.setAttribute("aria-label", "Cancel visit");
     const slab = element(consent, "div", "", "", "slab");
-    element(slab, "p", "", "A private staging pilot by w-s-bitcoin. Explore the coast, ring the pier bell and fly to the islands.");
-    element(slab, "p", "", "Share your public Ooga, name, gear, active pet and a temporary visitor ID with Breakwater. Your look updates as you play.");
-    const choice = element(slab, "label", "land-sharing");
-    const shared = element(choice, "input", "land-shared");
-    shared.type = "checkbox";
-    element(choice, "span", "", "Join the shared room. Other invited players can see your Ooga, movement and actions.");
+    element(slab, "p", "", info.description);
+    element(slab, "p", "", info.disclosure);
+    let shared;
+    if (info.sharing) {
+      const choice = element(slab, "label", "land-sharing");
+      shared = element(choice, "input", "land-shared");
+      shared.type = "checkbox";
+      shared.autocomplete = "off";
+      shared.checked = false;
+      element(choice, "span", "", info.sharing);
+    }
     const notice = element(consent, "p", "land-notice", "Visiting as " + handle);
     notice.setAttribute("role", "status");
     const buttons = element(consent, "div", "land-options");
     const enter = element(buttons, "button", "", "Visit as my Ooga", "menu-button primary");
     const stay = element(buttons, "button", "", "Stay in ₿IFRÖST", "menu-button");
     const dialog = element(document.body, "dialog", "land-visit");
-    dialog.setAttribute("aria-label", "Breakwater");
-    const loading = element(dialog, "p", "land-loading", "Crossing to Breakwater…");
+    dialog.setAttribute("aria-label", info.name);
+    const loading = element(dialog, "p", "land-loading", "Crossing to " + info.name + "…");
     loading.setAttribute("role", "status");
     const back = element(dialog, "button", "land-back", "← ₿IFRÖST", "menu-button");
-    let frame, port, stopRoom, unmute, timer, closing, sequence = 0, current, applied = false;
+    let frame, port, stopRoom, unmute, timer, closing, resumeVoice, sequence = 0, current, applied = false;
     const active = () => !signal.aborted && BL.net.state.me?.id === account &&
       BL.net.ownCharacter()?.handle === handle && Date.now() < until;
     function close(state, message) {
@@ -84,14 +99,15 @@
       BL.landHost = null;
       unmute?.();
       if (frame) BL.net.setZone(zone);
+      if (resumeVoice && BL.net.state.me?.id === account && !BL.chatCall?.room) BL.voice.restart(true);
       if (location.pathname === path) history.replaceState(history.state, "", "/bifrost");
       pilot.setActive(true);
       if (!adoptOogaView(pilot, state)) adoptOogaView(pilot, view);
       document.getElementById("scene").focus({ preventScroll: true });
       if (message) BL.hud.toast(message);
     }
-    const failed = () => close(null, "Breakwater is unavailable. You’re back in ₿IFRÖST.");
-    const deadline = setTimeout(failed, Math.min(until - Date.now(), 2147483647));
+    const failed = () => close(null, info.name + " is unavailable. You’re back in ₿IFRÖST.");
+    const deadline = persistent ? null : setTimeout(failed, Math.min(until - Date.now(), 2147483647));
     const leave = () => {
       if (!applied || closing) return close();
       closing = true;
@@ -126,23 +142,41 @@
     enter.onclick = async () => {
       unready();
       clearTimeout(timer);
-      enter.disabled = shared.disabled = true;
+      const joinRoom = shared?.checked === true;
+      if (shared) shared.disabled = true;
+      enter.disabled = true;
       notice.textContent = "Checking your visit…";
       timer = setTimeout(failed, 15000);
       try {
         const body = bodyOf(BL, handle);
         const proof = await grant("request", body.digest);
-        const { pass, ...arrival } = await post("exchange", proof);
-        if (!active() || !/^[\w-]{43}$/.test(pass) || arrival.mode !== "account" || arrival.handle !== handle ||
+        const { pass, scenery, ...arrival } = await post("exchange", proof);
+        if (!active() || (sceneryBytes && !/^[\w-]{43}$/.test(scenery)) || !/^[\w-]{43}$/.test(pass) || arrival.mode !== "account" || arrival.handle !== handle ||
             arrival.id !== destination.id || arrival.revision !== body.digest) return failed();
         clearTimeout(timer);
         timer = setTimeout(failed, 180000);
         consent.close();
         BL.landHost = { away: true };
+        if (info.voice && BL.voice) {
+          const voice = BL.voice.stats;
+          resumeVoice = voice.enabled || voice.joining || voice.returning;
+          if (resumeVoice || voice.micWanted || voice.preflight || voice.preflightPending) BL.voice.stop();
+        }
+        if (joinRoom && info.voice) {
+          // Stop media and the room before the island clears its roster and
+          // local mute lookups. Re-entry requires a fresh choice to share.
+          const idle = on => {
+            if (!on) return;
+            resumeVoice = false;
+            close(null, "Your shared visit ended while you were away.");
+          };
+          if (BL.net.idle) return idle(true);
+          signal.addEventListener("abort", BL.net.subscribeIdle(idle), { once: true });
+        }
         unmute = BL.sound.holdOutput();
         BL.net.setZone("none");
         frame = document.createElement("iframe");
-        frame.title = "Breakwater";
+        frame.title = info.name;
         frame.sandbox = "allow-scripts allow-pointer-lock";
         frame.allow = "autoplay; camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; fullscreen 'none'";
         frame.credentialless = true;
@@ -150,8 +184,35 @@
         frame.src = origin + "/frame/" + pass;
         dialog.prepend(frame);
         dialog.showModal();
+        // Redeem both short-lived passes now. A slow frame load must not
+        // exhaust the scenery pass before the bootstrap can open its port.
+        const assets = sceneryBytes && fetch(origin + "/scenery/" + scenery, {
+          credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal
+        }).catch(failed);
+        // Stop even a solo game when its session or invitation is withdrawn.
+        // Heartbeats never count as player input. Allow one transient outage.
+        let checkTimer, misses = 0, transferring = false;
+        const check = async () => {
+          if (!active()) return failed();
+          try {
+            await post("check", { revision: body.digest }, landRequestSignal(signal, 8000));
+            misses = 0;
+          } catch (err) {
+            if (signal.aborted) return;
+            if ([401, 403, 404].includes(err.status) || ++misses > 1) return failed();
+          }
+          if (!signal.aborted) checkTimer = setTimeout(check, 15000);
+        };
+        checkTimer = setTimeout(check, 15000);
+        signal.addEventListener("abort", () => clearTimeout(checkTimer), { once: true });
         window.addEventListener("message", e => {
-          if (port || e.source !== frame.contentWindow || e.origin !== "null" || e.data !== "ooga.land.1" || e.ports.length !== 1) return;
+          if (port || e.source !== frame.contentWindow || e.origin !== "null" || e.ports.length !== 1) return;
+          if (e.data === "ooga.scenery.1" && sceneryBytes && !transferring) {
+            transferring = true;
+            sendScenery(e.ports[0], assets, signal, failed).catch(failed);
+            return;
+          }
+          if (e.data !== "ooga.land.1") return;
           port = e.ports[0];
           const entry = { arrival, view, held: pilot.player.weapon.parked?.held, width: innerWidth, height: innerHeight };
           function update() {
@@ -216,8 +277,8 @@
             clearTimeout(timer);
             loading.hidden = true;
             frame.focus();
-            if (shared.checked) {
-              room = join(BL, handle, port, s => grant("room-request", body.digest, s), failed);
+            if (joinRoom) {
+              room = join(BL, handle, port, s => grant("room-request", body.digest, s), failed, dialog, frame);
               stopRoom = room.stop;
             }
           };
@@ -225,6 +286,35 @@
         }, { signal });
       } catch { failed(); }
     };
+  }
+
+  // The sandbox never sees the scenery ticket or gains network access.
+  // Transfer one chunk per acknowledgement, with a hard release size bound.
+  async function sendScenery(port, assets, signal, failed) {
+    signal.addEventListener("abort", () => port.close(), { once: true });
+    const response = await assets;
+    if (signal.aborted) return;
+    if (!response.ok || !response.body) return failed();
+    const reader = response.body.getReader();
+    let remaining = sceneryBytes, busy = false;
+    async function next() {
+      if (busy || signal.aborted) return;
+      busy = true;
+      const { done, value } = await reader.read();
+      if (signal.aborted) return;
+      if (done) {
+        if (remaining) return failed();
+        port.postMessage(null);
+        port.close();
+        return;
+      }
+      remaining -= value.byteLength;
+      if (remaining < 0) return failed();
+      port.postMessage(value, [value.buffer]);
+      busy = false;
+    }
+    port.onmessage = e => e.data === "next" ? next().catch(failed) : failed();
+    await next();
   }
 
   // The trusted chamber owns the choice and both requests. The game does not
@@ -273,9 +363,14 @@
 
   // The frame receives only public snapshots. The chamber owns both grants,
   // the websocket and the bounded retry schedule.
-  function join(BL, handle, port, grant, failed) {
+  function join(BL, handle, port, grant, failed, dialog, frame) {
     let stopped = false, ws, controller, timer, beat, tries = 0, self, next = 0, last = 0;
-    let peer, profile, pulse = 0;
+    let pulse = 0;
+    const peers = new Map();
+    const voice = info.voice && landVoicePanel(BL, dialog, frame, peers, data => {
+      if (!self || ws?.readyState !== WebSocket.OPEN) return;
+      if (typeof data === "string" || ws.bufferedAmount < 8192) ws.send(data);
+    });
     const send = message => {
       if (self && ws?.readyState === WebSocket.OPEN && ws.bufferedAmount < 8192) ws.send(JSON.stringify(message));
     };
@@ -287,7 +382,10 @@
         ws.onmessage = ws.onclose = null;
         ws.close();
       }
-      self = peer = profile = ws = null;
+      for (const peer of peers.values()) peer.body?.controller.abort();
+      peers.clear();
+      self = ws = null;
+      voice?.reset();
     }
     function retry() {
       clear();
@@ -295,18 +393,6 @@
       if (++tries > 4) return failed();
       port.postMessage({ op: "room", status: "reconnecting", players: [] });
       timer = setTimeout(connect, (500 + Math.random() * 1000) * 2 ** tries);
-    }
-    async function publish(msg, signal) {
-      if (!peer || msg.id !== peer.id || BL.characters.visibility?.blocked(peer.handle)) return;
-      const owner = peer;
-      const latest = profile = msg;
-      let bytes;
-      try {
-        if (msg.digest && !owner.loaded) bytes = await readBody(owner.handle, msg.digest, signal);
-      } catch { bytes = null; }
-      if (signal.aborted || peer !== owner || profile !== latest) return;
-      owner.loaded = true;
-      port.postMessage({ op: "peer", id: msg.id, appearance: msg.appearance, digest: msg.digest, bytes });
     }
     async function connect() {
       if (stopped) return;
@@ -316,8 +402,9 @@
       try {
         const { code, verifier } = await grant(signal);
         if (signal.aborted) return;
-        ws = new WebSocket("wss://" + location.host + "/api/land-travel/room/breakwater",
+        ws = new WebSocket("wss://" + location.host + "/api/land-travel/room/" + destination.id,
           ["obl.land.v1", "code." + code, "proof." + verifier]);
+        if (voice) ws.binaryType = "arraybuffer";
         ws.onclose = e => {
           if (signal.aborted) return;
           if (e.code >= 4001 && e.code <= 4013) failed();
@@ -327,15 +414,21 @@
           if (signal.aborted) return;
           last = Date.now();
           if (e.data === "pong") return;
+          if (voice && e.data instanceof ArrayBuffer && e.data.byteLength === landVoiceBytes) return voice.receive(e.data);
           if (typeof e.data !== "string" || e.data.length > 16384) return failed();
           let msg;
           try { msg = JSON.parse(e.data); } catch { return failed(); }
           if (msg?.type === "roster") {
-            if (!Array.isArray(msg.players) || msg.players.length > 2 ||
+            if (!Array.isArray(msg.players) || msg.players.length > (voice ? landSeats : 2) ||
                 !msg.players.some(p => p.id === msg.self && p.handle === handle)) return failed();
             const players = msg.players.filter(p => p.id === msg.self || !BL.characters.visibility?.blocked(p.handle));
-            const other = players.find(p => p.id !== msg.self);
-            if (peer?.id !== other?.id) peer = other;
+            for (const [id, peer] of peers) {
+              if (players.some(p => p.id === id && p.handle === peer.handle && id !== msg.self)) continue;
+              peer.body?.controller.abort();
+              peers.delete(id);
+            }
+            for (const { id, handle } of players)
+              if (id !== msg.self && !peers.has(id)) peers.set(id, { id, handle });
             if (!self) {
               clearTimeout(timer);
               tries = 0;
@@ -345,10 +438,17 @@
               }, 25000);
             }
             self = msg.self;
-            port.postMessage({ op: "room", status: "joined", self, players, slot: msg.slot, flags: msg.flags });
-          } else if (peer && msg?.id === peer.id) {
-            if (msg.type === "profile") publish(msg, signal);
-            if (msg.type === "pose") port.postMessage({ op: "pose", id: peer.id, data: msg.data });
+            voice?.roster(players);
+            port.postMessage({ op: "room", status: "joined", self, players: players.map(({ id, handle }) => ({ id, handle })),
+              slot: msg.slot, flags: msg.flags });
+          } else if (peers.has(msg?.id)) {
+            const peer = peers.get(msg.id);
+            if (msg.type === "profile") landPeerProfile(BL, port, peer, msg, "/api/characters/published/json/");
+            if (msg.type === "pose") {
+              peer.feet = msg.data;
+              peer.at = performance.now();
+              port.postMessage({ op: "pose", id: peer.id, data: msg.data });
+            }
             if (msg.type === "pulse") port.postMessage({ op: "pulse", id: peer.id, key: msg.key, value: msg.value });
           }
         };
@@ -361,11 +461,12 @@
     port.postMessage({ op: "room", status: "joining", players: [] });
     connect();
     return {
-      stop() { stopped = true; clear(); },
+      stop() { stopped = true; clear(); voice?.remove(); },
       pose(data) {
         const now = performance.now();
         if (now < next || !validLandPose(data)) return;
         next = now + 48;
+        voice?.pose(data, now);
         send(data);
         return true;
       },
@@ -377,22 +478,6 @@
         return true;
       }
     };
-
-    async function readBody(handle,hash,signal) {
-      if (typeof hash!=="string" || !/^[0-9a-f]{64}$/.test(hash)) return null;
-      const reader=BL.characterBaked, baked=BL.characters.get(handle)?.baked;
-      let text=baked && JSON.stringify(baked);
-      if (!text || BL.lifehash.hash(text)!==hash) {
-        const path="/api/characters/published/json/";
-        const response=await fetch(path+hash,{signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),
-          credentials:"same-origin",redirect:"error",headers:{accept:"application/json"}});
-        if (!response.ok) return null;
-        text=await reader.readText(response,reader.LIMITS.bytes);
-      }
-      const body=JSON.parse(text);
-      if (body.character?.handle!==handle || reader.validate(body) || BL.lifehash.hash(JSON.stringify(body))!==hash) return null;
-      return new TextEncoder().encode(text);
-    }
   }
 
   const BL = window.BL = window.BL || {};

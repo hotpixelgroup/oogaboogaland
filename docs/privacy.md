@@ -6,7 +6,7 @@ The island Worker periodically reads all active OogaBoogaX members from GitHub, 
 and people who have never played. Its private D1 database holds only the latest complete list of numeric
 GitHub IDs and the time of that check, replacing it at the next successful sync. After an hour without a
 successful sync the saved list stops granting access. The apps never receive the list. The Worker uses it
-only to check the signed-in account when starting Voice Only or Go Live. D1 separately keeps manual
+only for chat hosting decisions, including renewals in the disabled voice and gameplay pilots. D1 separately keeps manual
 decisions and the historical public team seed indefinitely for audit (ID, decision, reference and time).
 To limit database reads, the directory keeps at most 60 recent lookup attempts (numeric account ID and time), including refusals. It drops entries aged a minute or more at the next attempted lookup.
 On upgrade, the island discards retired travel reservations. Each old chat discards its saved appearances and travel state and asks its obsolete isolated Room to clear its own storage. A failed cleanup retains the chat code for retry.
@@ -22,7 +22,133 @@ memory until the visitor leaves. The room keeps the last 100 accepted texts with
 to recognize retries, clearing them when the room ends. It never saves a transcript or replays messages to
 new arrivals. The Commons has a separate audience and draft.
 
-A signed-in player's Character Profile, whatever of it they chose to publish (display name, bio, sayings, Nostr npub, links and Bitcoin tip details: an LNURL or Lightning Address, an on-chain address, a Silent Payments address), is kept in D1 (`player_profiles`, by account id, with its Ooga's handle and a revision) and shown to anyone who opens that Ooga's profile, signed in or not, with the account's island display name (which elsewhere only signed-in players see). It is read through the account that owns the Ooga now, never by a handle it once held, so a GitHub login given up and taken by someone else shows nothing of the old owner's; it is removed with the account. The island also reads this public profile when another player becomes your duel target. Zap sats shows their published Lightning, on-chain or Silent Payments address as a QR code generated in your browser. You can copy the address or scan it with your own wallet. The island sends no profile details to a payment service and makes no payment.
+A signed-in player's Character Profile, whatever of it they chose to publish (display name, bio, sayings, Nostr npub, links and Bitcoin tip details: an LNURL or Lightning Address, an on-chain address, a Silent Payments address), is kept in D1 (`player_profiles`, by account id, with its Ooga's handle and a revision) and shown to anyone who opens that Ooga's profile, signed in or not, with the account's island display name (which elsewhere only signed-in players see). It is read through the account that owns the Ooga now, never by a handle it once held, so a GitHub login given up and taken by someone else shows nothing of the old owner's; it is removed with the account. When you select another Ooga on the island, the card checks their public profile for a tip address, even when the owner is offline. Zap sats shows their published Lightning, on-chain or Silent Payments address as a QR code generated in your browser. You can copy the address or scan it with your own wallet. The island sends no profile details to a payment service and makes no payment.
+
+Only offline tests write synthetic [Ooga+ terms](ooga-plus.md#private-coverage).
+The private D1 table links a numeric account ID to an opaque reference,
+the source (payment or gift), offer version, calendar term and grant and reversal times.
+The history stays until the account is deleted, including expired and reversed terms.
+Deleting the account removes the rows. Only the database sequence survives to prevent ID reuse.
+No payment details or public profile fields are stored here. Live retention terms need approval
+before accepting real payments or gifts.
+
+The [creation inventory](ooga-plus.md#creation-inventory) compares one owner's
+visible designs, private layouts and equipment in memory. Any measurement of
+real accounts needs separate approval and reports aggregate counts only.
+
+The [private design library](ooga-plus.md#private-design-library) is off.
+Only offline fixtures enable it. The owner can request a copy of a validated
+repository design. D1 keeps its type, label, numeric owner and repository,
+source key, private ID, applicable moderation revision, digest, byte length,
+primary choice and the file in private parts. An embedded pet includes the
+parent model. Only that signed-in account can read its copies. The responses
+are uncached. No visitor feed or profile includes private library metadata.
+
+In the disabled [Studio pilot](ooga-plus.md#saved-ooga-bodies), saved names
+and previews stay private. **Wear this Ooga** publishes the chosen model
+under the existing handle. D1 keeps one compressed public copy, its digest,
+body format, handle and owner until the owner reverts, a new publication
+replaces it, the link changes or the account or handle is removed. Deleting
+a private copy leaves the public appearance and the usual seven-day
+moderation history intact. A private flag on the linked file distinguishes
+a return from a new pet upload, even after a movement or pet collection
+is withdrawn. It clears when the file, handle or owner changes or the
+publication is removed. Only the owner receives this distinction. Studio
+also receives a hold indicator for the selected edition so an open menu
+can refresh without receiving moderation history.
+
+The [saved pet pilot](ooga-plus.md#saved-custom-pets) keeps two source
+digests with the equipped model until that row is removed. One identifies
+the body and one the original companion. The public file contains only
+the combined appearance. Names of private copies, their IDs and inactive
+alternatives stay private. Choosing Original never writes to GitHub or
+changes the account's shared pet, hiding or travel preferences. Studio
+tells the owner when editing a linked pet collection can keep the pair.
+No new profile or activity log is created.
+
+The optional [Saved designs panel](ooga-plus.md#saved-outfits) shows the
+signed-in owner which copies and originals match, the outfit allowance,
+and which choices are primary, available or inactive. A preview checks
+the library version, account equipment revision and repository commit.
+Picking a primary shares nothing with visitors. The usual public appearance
+rules apply when the owner saves a look. Exports download to the owner's device.
+
+The disabled [slot preview](ooga-plus.md#design-slot-preview) computes
+the choices that would fit the owner's allowance on demand. Reading the
+preview stores nothing. **Mark preview read** keeps one private D1 row
+with the numeric owner, a fingerprint of the choices and limits, whether
+the allowance was expanded, and the acknowledgement time. A new acknowledgement
+replaces the old one. Deleting the account removes it. Visitors and public
+profiles receive none of these details. The record has no effect on access,
+payment, retention or publication.
+
+In the disabled [saved room pilot](ooga-plus.md#saved-room-versions), confirming
+**Use layout** publishes only the chosen decor at the owner's door. Its slot
+keeps a copy of the selected art, its private reference and the latest linked
+file while that version is active. Switching away releases the extra copy
+subject to the usual moderation rollback. Deleting a private version does
+not withdraw the displayed room. Visitors cannot read the private list,
+identifiers, remaining allowance or inactive artwork.
+
+Repository withdrawal or transfer disables selection and leaves the original
+owner's unblocked copies available for export and deletion. The new repository
+owner gets none of them. Removing or replacing a copy removes its parts.
+The version survives an empty library to detect stale tabs. Account deletion
+removes everything. There is no automatic purge on lapse. Review retention,
+export and notice terms before any live use.
+
+The optional [My Ooga+ panel](ooga-plus.md#my-ooga) reads the current island
+account’s ID, check time, coverage status and dates in a private, uncached response.
+When enabled, the response includes the sharing preference and private hosting summary.
+It saves nothing in browser storage. Where supported, same-origin tabs send only
+a refresh signal on account discovery, a visibility change or sign-out so another
+window can clear old details. The Chat link carries no account or session information.
+
+Sharing is off by default. If enabled by the owner, anyone who opens their public
+profile on the island or in Ooga Chat, even signed out, can see the UTC month and
+year of the current paid or redeemed gift period. No renewal deadline, billing
+history or Team role is public. Rosters receive no membership fields. An open
+profile clears or rechecks the line within a minute. Hiding it or losing coverage
+removes it from new reads. Losing the character required to manage the choice
+also hides the date until eligibility returns. A lapse keeps the choice for the next covered period.
+D1 stores the account ID, choice and revision in `ooga_plus_visibility` until
+account deletion. Keeping the revision after opt-out prevents an older window
+from making it public again.
+
+In the disabled [private poker pilot](ooga-plus.md#private-poker-suites), the aquarium
+keeps a hosting hint in memory for the current suite visit. The table keeps the hint, including whether a check needs a retry,
+with that player's socket until it closes. Only the visitor receives their own hint
+and any declined start. No grant source or membership dates go to the table's guests.
+The initial setup uses the same admission record described below, with no media usage.
+
+The [hosting meter](ooga-plus.md#reserving-hosting) currently uses only synthetic
+accounts. D1 keeps the current period, time and outbound byte totals and limits,
+the latest reservation's opaque session, lease and retry references, deadlines, aggregate
+audience size and delivery counters. The next window replaces the previous one.
+Each account has at most one row per action. Deleting the account removes its rows.
+Expired rows grant no capacity and expired periods disappear from the private view.
+Only the owner can read remaining allowances and deadlines. No recipient identities,
+listening history, room content or media are stored by the meter. Agree a retention
+period for inactive accounts before live metering.
+
+The disabled [Voice Only](ooga-chat-hosts.md#voice-only-pilot) and
+[Go Live](ooga-chat-hosts.md#go-live-pilot) pilots return private quotes to the
+authenticated host. The page acknowledges the reset times alongside the chat
+settings. The directory keeps the original starter. The chat keeps the voice
+payer and current window until it ends and the gameplay payer and window until
+the stream ends. The same starter funds both. A change of host leaves the voice
+payer in place and ends video.
+To check a broadcast, the island Worker asks the player's Room by account ID
+whether the host can start or continue gameplay. Without numbered homes it can
+also ask the Aquarium and enabled venues. The reply omits the location,
+room contents and cards. Metered streams use the same [camera rules](ooga-chat-hosts.md#go-live-pilot)
+as other streams. Until the next voice check the chat keeps two yes or no flags
+for delivery and playback, even if the viewer leaves. Neither identifies a viewer.
+They can keep muted voice active. Only simulated senders
+receive the opaque budget references and limits. Public listings, previews,
+rosters and socket messages omit the quote, payer and reservation. If the directory
+is unavailable when a chat ends, its listing can remain until the retry succeeds.
+The chat keeps only its id for this retry and deletes it on acknowledgement.
 
 A signed-in player's achievements are kept in D1 by account id: each one earned and when (`player_achievements`), and how far they are toward one, such as which lesson pages of the EntropyLab hall they have opened, whether they have started a sweep of it, and when each was last added to (`achievement_steps`). What they earned and the date show to anyone who opens their Ooga's profile, signed in or not; their progress is answered to them alone. Nothing is kept for a signed-out visitor, nothing is kept in the browser, and both go with the account.
 
@@ -70,7 +196,10 @@ Reserving shows the login and deadline above the original sign for up to one
 hour, ending early if a claim succeeds or the holder gives up the reservation.
 The public list contains eligible room keys, the public login and either
 the deadline and whether a backup exists, or the
-accepted decor and greeting. OBL stores the first validated backup's player
+accepted decor and greeting. The island uses this list to show another player's
+room number on their profile and highlight its door on the map. This shows
+ownership only. It reveals neither current location nor guest access.
+OBL stores the first validated backup's player
 and repository IDs and layout privately. The backup becomes the owner or
 the door reopens immediately on release, or on the first room read or claim
 after expiry. Settling a hold deletes its temporary records. Removing the
@@ -129,7 +258,7 @@ removal or deletion of either account. Grants follow the owner across moves and
 are deleted when the owner loses the assignment. Each new grant adds a private
 bell receipt for the guest with the account IDs, creation time and seen status.
 It shares the bell's retention and dismissal rules. Removal silently deletes
-that receipt too. A map request checks the live assignment again. Neither public profiles nor repository files
+that receipt too. Opening the map from a receipt checks the live assignment again. Neither public profiles nor repository files
 contain this list. Granting access has no effect on voice links.
 
 **Knocking.** D1 keeps the owner's knock preference and a Do Not Disturb
@@ -163,10 +292,23 @@ Nearby visitors may
 receive shared audio within eight metres of an open door or window on the
 same floor. The entrance passage carries audio only. The owner sees counts for both
 audiences. No microphone access, recording, saved media links or playback
-history. The island holds the source, time, projector state and recipients in memory.
+history. The island holds each source, time, projector state and audience in memory.
+The room tracks the verified owner and claim, active design revision and temporary
+visit, command and media numbers to keep simultaneous shares separate. These
+numbers expire with the connection or share. They are never saved to a profile.
 Only an explicit local preview supports a video ID and start time and loads the [embedded player](external-sources.md). An active screen share defers the host’s ordinary ten-minute idle exit only while the room reports a viewer or listener. Voice keeps its own inactivity checks. Sharing continues when the owner walks away from the study within HQ or its basement. Stopping, leaving those zones, disconnecting or sleeping in any bedroom ends delivery.
 
 During a short network interruption the page may keep the existing browser capture open locally for up to 12 seconds from the last room reply. Transmission pauses. Automatic resumption requires the same resumed player, confirmed seat if seated, fresh room ownership and a new publication grant. Stopping in the browser or on the room bar cancels recovery. No new capture starts automatically.
+
+**Optional Ooga+ screen hosting.** The [disabled study pilot](bedroom-laptop.md#ooga-screen-pilot)
+marks compatible rooms publicly regardless of membership. Only the signed-in
+owner sees the allowance and can confirm capture. The room keeps the short-lived
+offer in memory and uses the [hosting meter](ooga-plus.md#reserving-hosting)
+for delivery totals. Only admitted players inside receive picture or sound,
+even with an open door or window. An unlocked or open door or an open window
+can admit anyone. Guests
+can mute or leave. Leaving as host or disconnecting stops sharing and a new
+capture needs fresh consent. No recording or audience history is kept.
 
 **Saved bedrooms.** With the [bedroom editor](character-repos.md#bedroom-editor)
 enabled, D1 stores a private library by numeric account ID. It includes layout
@@ -192,12 +334,18 @@ Moving, swapping or losing a room keeps the library with its owner. Deleting
 the account deletes the library. The editor writes nothing to GitHub.
 
 When the [interior pilot](personal-room-format.md#publication-pilot) is enabled,
-D1 keeps one validated artwork document in the owner's library. The active
-layout holds its content digest. The public room feed supplies a revision
+D1 keeps up to two validated artwork documents in the owner's private
+library, each limited to 128 KiB of normalized JSON. Each keeps its fixed
+source filename. An owner preview can request both. The active layout
+holds only the selected artwork's content digest. The public room feed supplies a revision
 for fetching that artwork on demand. The Worker serves only the currently
 visible version, including an approved rollback. The previous version may
-remain for seven days under the same room moderation rules. Removing the
-variation also removes the stored artwork and its rollback copy. Local
+remain for seven days under the same room moderation rules. The private
+library tracks the filename and content digest of that one rollback.
+Removing a variation removes its stored artwork and any artwork rollback
+unless it can be traced to the other file. Repository
+replacement removes both artwork links. A protected original keeps its
+private label while both custom designs are saved. Local
 hiding uses the existing publisher preference. No new preference is stored.
 
 Migration `0053` also records the account and kind of each qualifying built-in
@@ -220,26 +368,129 @@ The optional [personal pet collection](character-repos.md#personal-pets) is publ
 
 The optional [personal movement file](character-repos.md#personal-movements) contains public joint angles and timing. The island keeps the last validated loops with the published handle in `character_published`. The public character list includes them on request. Withdrawal, removing the flag or deleting the publication clears them. A player's generator stays in their own repository.
 
+## Native land rehearsal
+
+The offline [Valhodl and DSB Land rehearsal](native-land-rehearsal.md) uses synthetic saves only.
+The test discards its private temporary stores and backups on teardown. A separate local source export
+retains Git author and committer details, messages and earlier revisions of the selected files.
+Keep each export private, never upload it and discard it after review, including partial exports.
+The separate [owner starter](native-land-rehearsal.md#prepare-and-verify-an-owner-starter)
+omits Git history, invitations and game saves. Source files and credits can identify contributors.
+Keep it private until sharing is approved. Discard incomplete or rejected copies. The local receipt
+contains only the land, OBL commit, file count and digest.
+The [offline release rehearsal](native-land-rehearsal.md#rehearse-a-code-release) keeps source packages,
+commit IDs and local selections in a private working directory until the operator discards it.
+The packages omit Git history and game saves. Source text can still identify contributors.
+The [owner release tools](native-land-rehearsal.md#check-owner-releases) use private invitations
+with public repository names and numeric owner, repository, App and installation IDs.
+Preflight reads the default branch, including commit metadata which can identify contributors,
+and the Git tree. It retains only the land, invitation, OBL revision and verified owner commit
+in the private review directory. It discards author details, commit messages and the Git tree.
+The local release store retains the invitation with tag, commit, release and asset identifiers,
+checksums, package bytes and the selected review and baseline commit IDs. It stores no App key
+or token. Previews and [review patches](native-land-rehearsal.md#review-an-owner-update) contain
+source text that may identify contributors. Keep them private and discard them with the review
+directory, including any partial comparisons. Keep local review commits private and reachable
+while needed for verification or rollback. There is no player data in the requests.
+The [Worker plan](native-land-rehearsal.md#prepare-a-reviewed-worker-plan) keeps the frozen module,
+scene script and stylesheet with embedded media, local service settings and review identifiers
+alongside those packages. Keep the bundles private with the source. Discard them together after
+review, including any incomplete builds. A temporary copy of committed OBL modules is removed on exit
+from preparation. After a forced stop, discard any leftover private `obl-plan-` directory as well.
+The [local browser preview](native-land-rehearsal.md#preview-the-browser-files) holds site files and
+the current and previous scene files in memory on loopback. Anyone who can reach that local port
+can read the browser files. It serves no review records, Worker code or credentials. It keeps no
+request log. Use a disposable browser profile for local preferences and saves. Close the preview,
+discard the profile and remove any leftover temporary `obl-preview-` build after a forced stop.
+The [browser connection rehearsal](native-land-rehearsal.md#rehearse-browser-connections) uses
+disposable Chrome profiles and synthetic in-memory accounts. The local fixture holds the session
+cookies and release IDs. The browser receives the synthetic player number and game offer.
+Each preview page sends a public version label in its local game socket query. The label
+is the same for everyone on the same game plan. It contains no account or tab identifier
+and the page keeps it in memory only.
+Discard any leftover `obl-browser-` directory with its temporary plans and simulated game stores.
+The [save compatibility check](native-land-rehearsal.md#check-save-compatibility) creates synthetic
+players and game records in a separate temporary store. It removes that store on exit. Discard any
+leftover `obl-compatibility-` directory after a forced stop. The result contains only the land,
+plan identifiers, selection revision and outcome.
+The [Worker transfer rehearsal](native-land-rehearsal.md#move-saves-between-local-workers) also
+uses a temporary Core build, two disposable local stores and synthetic backups. The drain simulates
+a delayed DSB admission. The reconnect checks use synthetic session cookies and an in-memory
+database of test accounts and session hashes. Each store also records whether it is
+waiting for players to finish or ready to freeze. Temporary recovery records contain release
+and run identifiers, direction and checksums of the synthetic state. The fixture refuses DSB
+account deletion from the start of a drain until cancellation or handoff. Waiting for players
+has no deadline. A refusal leaves the record in place and requires a retry against the current
+owner. The local account API marks the synthetic deletion pending and Rescue refuses reentry.
+On success the game record, test account and sessions are removed. No real accounts are used.
+The parent removes these files on exit. Discard leftover private `obl-transfer-` and `obl-native-`
+directories after a forced stop.
+The result identifies the land, reviewed Core commit, plan, selection revision and outcome.
+
+The [private game rehearsal](native-land-rehearsal.md#prepare-private-game-workers) uses local test accounts
+and disposable game storage. Core forwards the existing game identity and connection mode, with the
+session hash only for DSB's second admission check. Cookies and browser credentials stay in Core.
+Valhodl can ask for progress and read or record ShipWars results. The games receive no database binding.
+Stopping play leaves account deletion available. The test discards its stores when it finishes.
+
 ## Breakwater staging
 
-Only an invited account can open the [pilot](breakwater-pilot.md). The island asks before loading the land.
+For [builder release review](breakwater-pilot.md#inspect-a-builder-release), the operator keeps a
+private local invitation, packages and receipts. They identify the public repository and its owner,
+the App and installation, the release, tag, commit and asset, and the checksums and reviewed IDs.
+Keep them only while needed for review and rollback, then remove the local records and any restored
+copy. The commands save no tokens or visitor data and send no records to the island.
+
+The [owner visit](breakwater-pilot.md) admits only the invited account. The separately enabled
+shared release admits signed-in players with an eligible Ooga. The island asks before loading the land.
 Declining keeps the player in ₿IFRÖST. Accepting sends the sandbox a temporary ID, public handle and Ooga
 body or default, active look and equipment, companion and movement choices, held item and view settings.
 The frame sees its viewport and a one-use frame URL. It receives no island login, raw session, grant proof or
 private account record. The [separate host](external-sources.md#breakwater-staging) sees ordinary request metadata.
 
-Joining the shared room is an additional opt-in. The island owns the socket. The private room receives the
-account ID, session hash, handle and body digest and checks the current look through an island service binding.
-The other participant can see a temporary room ID, handle, public appearance, movement and actions.
+Joining the shared room, when offered, is an additional opt-in. The island owns the socket.
+The private room receives the account ID, session hash, handle, body digest and a hash of the
+reviewed visit terms. It checks the terms and current look through an island service binding.
+The terms hash describes the offer and invitation window. It contains no player identity and stays
+out of the sandbox. A changed offer ends both solo and shared visits on recheck.
+Other participants in the room can see a temporary room ID, handle, public appearance, movement and actions.
 The room keeps the latest pose and look in memory while connected. Shared switches clear when the room empties.
+After a disconnect the shared service can remember up to 128 account IDs and their groups
+in memory for up to two minutes to help reconnecting players find one another. Reconnecting
+clears this preference. It confers no admission rights and reserves no seat.
 Logout, account removal, a ban, loss of the current appearance or closing admission ends room access on recheck.
-Returning closes the port and socket and removes the frame. Solo play can continue offline until return or expiry.
+Returning closes the port and socket and removes the frame. The chamber rechecks access during both solo and shared visits. Losing the session or withdrawing the invitation ends access on recheck. A sustained outage also ends the visit.
 
-The staging D1 table `land_travel_grants` holds at most one pending proof challenge per session and land,
-with hashes of the session and code, destination, public appearance revision and expiry. It expires after
+Only the shared release offers nearby voice. Other room participants can see who has
+joined voice. The OBL chamber starts in listening mode and asks separately to use
+the microphone. Each participant sends the room their hearing radius and the temporary
+IDs of peers they allow for voice. Omitting a peer can reveal a mute, block or zero volume
+to the room. It holds those choices in memory until leaving voice or the room and never
+shows them to other players. Muting cuts audio both ways. The isolated room relays short audio packets to opted-in nearby
+listeners over the existing visit socket. No audio goes to the game frame or into
+storage. Distance uses reported positions. Anyone nearby could record what they hear.
+Closing voice, disconnecting or leaving the visit ends capture. Local speech activity
+counts as input for the island's idle timer. Going idle ends the shared visit. Reconnecting starts
+with voice off.
+
+The island D1 table `land_travel_grants` holds at most one pending proof challenge per session and land,
+with hashes of the session and code, the terms hash and grant type, public appearance revision and expiry. It expires after
 30 seconds. Exchange consumes it, replacement supersedes it, deleting the session cascades and scheduled
-cleanup removes expired rows. The isolated room briefly keeps hashed frame passes with release and expiry
+cleanup removes expired rows daily even after the invitation is turned off.
+The isolated room briefly keeps hashed frame and scenery passes with release and expiry
 until consumed or cleared by alarm. The pilot writes no movement history, chat, voice or land save.
+
+Both production modes use the same retention rules. The isolated host also receives an
+origin header and a second single-use pass for the scenery. Only the chamber holds this pass. No
+credentials or referrer accompany that download. The sandbox receives the asset bytes through a
+separate port before the game starts. Neither pass belongs in request logs.
+
+The [larger room](movement-ownership.md#independent-land-rooms) runs only with local test accounts.
+Its coordinator keeps the private session reference in memory for rechecks. Each land's private
+SQLite directory and movement owners use a numeric account ID, synthetic body label, random connection
+ID, lease and handoff records, and the latest position and facing. They discard expired membership
+and poses on cleanup. The island session hash, public handle and appearance stay out of those records.
+Other participants receive temporary room IDs with the same public details as the pilot.
 
 ## Appearance moderation
 
@@ -294,7 +545,15 @@ sends no list of hidden players and shares the setting across sign-ins here.
 
 While an allowlisted operator watches, the private Inspector also marks a player row held during reconnect and reports aggregate traffic sizes by fixed message type, seat counts, snapshot timing, connection churn and sweep counts for each Room. The same Inspector retention applies. The added counters contain no message bodies, positions, voice content or new identifiers. The public map receives none of the added detail. Configured staging island socket homes also measure aggregate bytes, pose queues and flush delay between renewals without a viewer, with optional provider CPU ratios. The counters reset on wake and contain no identities or positions. The private Inspector can retain the latest sample under its existing retention policy. A private staging drain check reads counts only.
 
-The Inspector also records which signed-in player moved from which Room to which, with their login and numeric account ID, the island server that seats them, how the move ended and how long the server took. While someone watches, each player's row adds that island server, the place their zone belongs to and how many other players they are being sent, as counts that name nobody. The page at `/topology` puts these together: which server and place each signed-in player is on now, who is not being sent everyone in their place, and one chosen player's joins, moves, zone changes and drops in order, found by their account ID. These follow the Inspector's rules: kept for 24 hours at most, shown only to the accounts `INSPECTOR_IDS` names, and recorded only while it names one. No positions, session identifiers, keys or tokens are included.
+The Inspector also records which signed-in player moved from which Room to which, with their login and numeric account ID, the home server that seats them, how the move ended and how long the server took. While someone watches, each player's row adds that home server, the place their zone belongs to and how many other players they are being sent, as counts that name nobody. The page at `/topology` puts these together: which server and place each signed-in player is on now, who is not being sent everyone in their place, and one chosen player's joins, moves, zone changes and drops in order, found by their account ID. These follow the Inspector's rules: kept for 24 hours at most, shown only to the accounts `INSPECTOR_IDS` names, and recorded only while it names one. No positions, session identifiers, keys or tokens are included.
+
+## Feed the Oogas
+
+Check the display name before you send sats. The name may start as your GitHub login. You can change it and leave the message blank. The island and Ooga Chat can remember your name and message in this browser. They can also suggest names you used for earlier paid tips on this browser.
+
+When connected to the payment service, the page sends the amount and any display name and message with the invoice request. The service receives your IP address for rate limits. If you’re signed in with GitHub, the site also passes your GitHub account ID and login when requesting an invoice. Entering `anon` changes the public name only.
+
+When a payment settles, the [donation feed](https://github.com/OogaBoogaX/bananapayserver/blob/rock/docs/protocol.md) can show the amount, time, display name and message to other visitors. The leaderboard groups donations by display name, so different people using the same name share a total. The payment service keeps donation records even if you delete your OBL account. See [what donations support](../README.md#feed-the-oogas).
 
 ## Who is listed as a contributor
 
@@ -371,7 +630,16 @@ After **Copy message for my clanker**, this browser keeps the time it was copied
 save `off` under `oogaboogaland.move-backups.<id>` in localStorage. This preference lasts
 until you clear site data in this browser. Neither the copy time nor the preference is sent.
 
-A Go Live chat named in Ooga Chat keeps that name in the island tab's sessionStorage (`ooga-go-live-title`) until Start a chat opens with it, then removes it. It arrives in the address's fragment, which no server receives.
+**Online Oogas** lets a signed-in island player press a waveform to find one current public chat.
+The same-origin request sends the selected player's numeric GitHub ID in its body. The Worker checks
+live chat connections and returns only a public directory entry, preferring an active stage on either
+device over the most recent island listener connection. A standalone app listener alone does not
+match. No lookup history or player-to-chat index is saved, and the response is not cached.
+
+When a host moves Go Live setup from Ooga Chat to the island, the name, link choice and Open mic
+setting travel in the address fragment, which no server receives. The island tab holds them in
+sessionStorage (`ooga-go-live-title`, `ooga-go-live-title-links`, `ooga-go-live-title-open`) through
+sign-in and removes them when setup opens. Starting the chat sends the confirmed choices.
 
 A poker seat held while its player is away from the Ember Den is kept in this browser under the account's id (localStorage `oogaboogaland.held-seat.<id>`: the table's name, when the hold ends and how long it was), only to show its card again after a reload. It is removed when the hold ends, is given up or the player is back in the den, and ignored once its time has passed. It is never sent. A poker or blackjack table keeps the chair of a signed-in player whose page went for ten minutes, showing the others their name, ghost and the time left, as when they walk off from it; until then their own `/api/me` names that table and the time left (`seat`), so the page can load them back into it. Nothing more is stored for it than the table's own game record (`docs/game-host.md`).
 
@@ -420,6 +688,9 @@ message frames or partner data from this relay enter the panel, Inspector, attac
 The optional staging voice bridge adds link availability, voice, mute and call marks for public rows. The
 source Room name, publication generation and listener eligibility stay internal to the registered Rooms.
 No such marks or route are supplied for held sessions, transfer placeholders or poker suites.
+The private roster carries link pauses separately even then, including on numbered homes with
+local-only audio. Only the Rooms use them to enforce
+consent. A roster update never puts the private pause list on the public player rows.
 
 The two underwater floors share a separate room. By default, player positions and voice sessions stay in that room. The optional [cross-Room bridge](#voice-across-public-rooms) excludes private suites. In a private B1 suite, only other occupants of the same session receive your poses, reactions, voice and room chat, except that a player you have a mutual voice link with hears you, and you them, from anywhere in the aquarium. While a suite is unlocked the aquarium's room keeps who is in it (account ids, and for a minute anyone whose connection dropped). Suite chat is excluded from gallery history. A private game's guest list (account ids: whoever was in the room as it locked, and whoever its host allows or an invitation admits) is kept with the suite until its table empties; a page hears only whether its own player is on it. Its table also keeps the game's standings (the account id, name and login of up to 100 players who bought in, and the chips each brought and took away) until the next game is opened there: everyone in the room sees them while the game goes on, and afterwards only its players. Deleting an account removes it from both. The aquarium roster shows your name and suite number. The World Map includes each suite under the same visibility rules as the gallery. Public viewers see counts and signed-in viewers can also see names. The map receives no player coordinates. The aquarium stores the latest trip of each lift and shares it with the island room. Each record contains only the two stops, start time and travel duration.
 
@@ -442,7 +713,10 @@ provider publication session and track name in memory for an authorized pull. Th
 the publication again after allocation. Neither value goes to the roster or to a player. The bridge
 uses the existing island voice links. The private route also includes the places the player is heard in, both ends of a crossing included, and whether
 the player paused those links, so both Rooms can silence them. The directory
-keeps both in memory with the route and sends them to no page. The two Rooms tell each other the current places
+keeps both in memory with the route and sends them to no page. When the island holds no sockets,
+it can read the current pause flags from that same directory for the host’s Links panel. It sends
+no partner list to the directory and shows the host only their own mutual links.
+The two Rooms tell each other the current places
 when a microphone is asked for. The bridge
 does not persist a second graph or listening history.
 
@@ -502,6 +776,27 @@ upgrade URL and reuses it for retries until welcome. The destination retains
 it as the first resume key on the player's socket attachment. A normal resume
 rotates the key. Signing out or leaving clears the page's key. It grants no
 permission by itself. The Inspector receives only aggregate retry counts.
+
+## Ooga Arcade live play
+
+When the server offers live arcade play, starting a signed-in run lists the game, machine,
+player ID and public name in the arcade guide. Nearby bodies use Room presence.
+A visitor sends the server the run numbers needed to draw nearby machines.
+The player gets a count of these subscriptions. The guide shares no viewer list.
+
+Only video cabinets send reduced images of their playfield and the current score.
+Retro cabinets use the game's pixel surface. Stage cabinets draw the run's
+pieces from game state. The scene canvas and the player's view stay local.
+The page chooses machines by distance and direction. The relay checks
+subscriptions but does not verify the visitor's position.
+Physical machines send bounded counters and positions of selected game pieces
+relative to the machine, or the wheel angle. They include a game action and its
+age or the rider's joint angles so visitors see the playing Ooga move.
+Air Hockey uses its Room match.
+The page never captures the desktop, microphone, camera, audio, chat or menus.
+The service relays updates on demand, stores no replay and releases subscriptions
+on departure, disconnect or expiry. Signed-out play stays local.
+This feature is separate from Ooga Chat's Go Live pilot.
 
 ## Staging Ghost Hunt allocation
 
@@ -643,6 +938,41 @@ number, the rollout time and two global times.
 
 ### Go Live pilot
 
-Camera setup and unconfirmed framing changes stay on the host device. During publication the chat includes the publisher account in its internal Room membership record until the next non-live report or removal. World poses carry a cosmetic camera location, direction, mount, operator facing and normalized controller actions for other players in the same public scene, including players who have not opened gameplay. These fields expire on silence and are not saved in socket attachments. No raw input is sent. Guides and controls never enter the picture. Only after the host presses Start in the island panel can the browser publish the game picture and game audio through the existing Realtime SFU. Watching is opt-in. Stage voice stays on the existing voice path. Gameplay does not request a microphone, desktop, camera or system audio. The chat object keeps the active connections, negotiation identifiers and SFU session IDs for access control and cleanup. Failed negotiations expire after 30 seconds. On close the object drops the entry and retires its tracks through the existing media cleanup queue. No recording or playback archive is created.
+A confirmed drone continues to broadcast the public game view and the host's chosen game audio
+while the tab is hidden. Leaving the drone's zone switches to My View
+on a visible page. Hiding My View or losing the island session pauses publication.
+
+My View shares gameplay in every zone, including personal bedrooms, the locked Conference
+Room and private poker suites. Viewers may see other avatars in a room they could
+not enter themselves. They also see the host's poker and blackjack cards. Go Live warns
+hosts before they start. Stop streaming before a private visit or hand to keep it off camera.
+The stream excludes bedroom screen shares, PIN pads in use, chat and menus. During travel
+and pending admission the connection stays open with gameplay hidden and game sound off.
+Sharing resumes on the first admitted frame. Voice chat keeps its own controls.
+
+Camera setup and unconfirmed framing changes stay on the host device. During publication the chat includes the publisher account in its internal Room membership record until the next non-live report or removal. World poses carry a cosmetic camera location, direction, mount, operator facing and normalized controller actions for other players in the same public scene, including players who have not opened gameplay. These fields expire on silence and are not saved in socket attachments. No raw input is sent. Guides and controls never enter the picture. The host confirms the warning in the island panel before publishing the game picture and game audio through the existing Realtime SFU. A new host or a host on a new connection must confirm it again on Resume. Watching is opt-in. Stage voice stays on the existing voice path. Gameplay does not request a microphone, desktop, camera or system audio. The chat object keeps the active connections, negotiation identifiers and SFU session IDs for access control and cleanup. Failed negotiations expire after 30 seconds. On close the object drops the entry and retires its tracks through the existing media cleanup queue. No recording or playback archive is created.
+
+Starting gameplay invites mutual links by default. Hosts can pause links during setup or while live.
+Only linked players receive the room title, code, host ID and stream key through private island link
+updates. Without numbered homes or the site voice bridge, the island and aquarium privately read the other Room’s
+current stream host IDs and pause flags. These flags stay in memory for the active streams.
+The island sorts invitations using the existing public chat start time in its internal
+membership record. The invitation carries no timestamp. The page shows the banner only in island
+voice and remembers dismissal in memory for this broadcast. An invitation never adds a roster
+entry or starts microphone capture. **Join** opens
+a listener connection. The chat and the island's internal membership
+record keep the link choice, host, stream key, host overrides and temporary per-account pauses for this
+broadcast. While streaming, the chat includes removed GitHub account IDs in the internal membership
+report so the island and its occupied homes and venues can withhold invitations. The island replaces
+this list on each update and drops it with the stream. The list stays out of public counts and link
+packets. Only the host receives the private list of mutual partners' IDs, GitHub usernames,
+display names and stream link status. When a username is missing from the live rosters, the
+chat reads the existing island player record by account ID, even if the partner is offline.
+Link records still store only IDs. For local voice on numbered homes the chat combines those mutual partners
+across occupied homes, enabled venues and the island when the host uses the controls. The reply
+does not identify the source Room. A host resume leaves players' own pauses in effect.
+Stopping the stream, changing hosts or ending the chat clears the stream choices. Existing voice link asks are unchanged.
+The host's tab passes the link choice with the title for new rooms or through the same origin-checked
+tab exchange for an existing room. The camera tab starts silent.
 
 For a listener who explicitly opens the island, the two tabs exchange the room code, participant ID and handoff status through origin-checked browser messages. Neither account credentials nor a position are shared between tabs. The island reads its existing saved visit locally. The original tab releases playback only after Move audio here and successful audio preparation. No gameplay subscription follows the listener.

@@ -7887,11 +7887,15 @@
     }
     if (gorillaBehindBillboard(hit, p)) return;
     if (debugMovementTap(hit, p)) return;
-    // Another player's Ooga under the pointer, in sight (the pool's own exact mesh test and `liveClear`, not the taps'
-    // broad pick spheres, which a bush or prop near the line would win), becomes the duel target.
+    // Compare the visible crew mesh with the live pool's pick. A broad tap sphere can extend past
+    // the Ooga or cover a different player, and a wall can hide the whole crew member.
     if (p) {
-      renderer.ray(p.x, p.y, camera, TAP_RAY);
-      if (duels.tap(TAP_RAY, hit?.owner.precisePick ? hit.t : camera.far)) return;
+      const ray = TAP_RAY, within = hit?.owner.precisePick ? hit.t : camera.far;
+      renderer.ray(p.x, p.y, camera, ray);
+      const cave = input.weaponTargets.ray(LIVE_HIT, ray.ox, ray.oy, ray.oz, ray.dx, ray.dy, ray.dz,
+        within, hooks.hoverIgnore(), null, true) && LIVE_HIT.owner.kind === "caveman" ? LIVE_HIT.owner.cave : null;
+      const other = cave && !drivesOoga(cave) && liveClear(ray.ox, ray.oy, ray.oz, LIVE_HIT.x, LIVE_HIT.y, LIVE_HIT.z);
+      if (duels.tap(ray, other ? LIVE_HIT.distance : within, other ? cave : null)) return;
     }
     if (!hit) return;
     const o = hit.owner;
@@ -12529,8 +12533,7 @@
     if (!donations.real) onDonation({ id: `demo-${Date.now()}`, sats, handle: game.state.handle, message: game.state.message, at: Date.now() });
   };
   const resetDemo = () => {
-    game.resetAll();
-    location.reload();
+    BL.game.requestReset(game, hud);
   };
   const onKey = (e) => {
     if (deepCrossing) {
@@ -12993,6 +12996,7 @@
     });
     yield* pause(slice);
     terrainRampRoof = BL.terrainCutaway.createRampRoof(island.cutawaySource, island.geometry, renderer.releaseGeometry, [island.headquarters, island.headquarters.basement]);
+    BL.characterVisibility.ground.of(island, terrainRampRoof.baseGeometry);
     yield* pause(slice);
     terrainRampRoof.baseGeometry.cameraFeedLabel = "island terrain";
     debugMovementTerrain = place(terrainRampRoof.baseGeometry, 0, 0, 0, 0);
@@ -14313,6 +14317,7 @@
     for (const entry of terrainSections) { entry.cap.dispose(); removeChild(entry.cap.node.parent, entry.cap.node); }
     for (const entry of caveSections) { entry.cap.dispose(); removeChild(entry.cap.node.parent, entry.cap.node); }
     terrainSections.length = caveSections.length = 0;
+    BL.characterVisibility.ground.release(terrainRampRoof.baseGeometry);
     terrainRampRoof.dispose();
     RENDER_OPTS.cutawayRegionCount = 0;
     RENDER_OPTS.cutawayRegions.length = 0;
@@ -14530,6 +14535,12 @@
     // The island reports its own zone as soon as an Ooga is driven (see `zoneOf`); until then it is nowhere.
     voiceZone: "none",
     micKey: true,
+    get arcadeShow() { return cloudHopper?.phase === "running" ? "cloud-hopper" : null; },
+    get arcadeSetup() { return cloudHopper?.phase === "ready" ? "cloud-hopper" : null; },
+    arcadeEnd() { cloudHopper.exit(); },
+    get arcadeScore() { return cloudHopper.time; },
+    drawArcade(ctx) { BL.arcadeStage.hopper(ctx, cloudHopper); },
+    get arcadeYard() { return arcadeMouth?.entrance.entries; },
     get cabinetMenu() { return cloudHopper && cloudHopper.phase === "intro"; },
     id: "hub", enter, enterSteps, update, overlay, onDonation, onKey,
     ownKey: e => BL.crew.signatureMatch(e, crew?.player),
@@ -14555,8 +14566,12 @@
       if (world.factoryKeep) for (const geometry of world.factoryKeep) set.add(geometry);
     },
     root: null, camera: null, input: null, debug: null,
+    maskGameplay(hide) {
+      BL.bedroomMedia.maskGameplay(hide);
+      if (timechainIsland.gate.askingPin) hide(timechainIsland.site.keypad);
+    },
     broadcast: {
-      ready: () => !!pilot?.player && pilot.player === mainlandBody && !playerCaveIndex && !cameraCaveIndex && !cloudPlaying() && !clankerPlay.active &&
+      ready: () => BL.outdoorScope.state.scope === "main" && !!pilot?.player && pilot.player === mainlandBody && !playerCaveIndex && !cameraCaveIndex && !cloudPlaying() && !clankerPlay.active &&
         !RENDER_OPTS.cutawayFade && !RENDER_OPTS.birdsEyeCutaway && !deepCrossing && !factoryWalk.phase &&
         !architectCave?.crossing && !architectCave?.active && !timechainIsland.gate.busy,
       ground: (x,z) => island.onLand(x,z) ? island.surfaceAt(x,z) : NaN,
@@ -14617,9 +14632,22 @@
     if (!gorilla) help.title = (architectCave?.active ? "Observatory · " : "Island · ") + help.title; return help;
   };
   // Floor plans share the actual doors, signs and ramp landings with the rooms they show.
+  // A hall's balcony and lower rooms belong on one plan. Stop at its floor so
+  // another hall (or the Disc through the open shaft) cannot fill the gaps.
+  hubScene.navigationPlan = (layer, room) => {
+    if (layer === "disc") {
+      const disc = headquarters.disc;
+      return { zone: "disc", name: "Disc", root: disc, radius: island.disc.radius, y: disc.position.y, bottom: -Infinity };
+    }
+    if (layer !== "hq" && layer !== "basement") return null;
+    const lower = layer === "basement", hall = lower ? island.headquarters.basement : island.headquarters;
+    return { zone: lower ? "hq-basement" : "hq", name: lower ? "B1" : "HQ", root,
+      radius: hall.balconies[0].radius, y: room ? room.floor : hall.balconyFloor, bottom: hall.floor - island.unit,
+      omitLanding: room && !room.balcony ? (lower ? "b1-balcony" : "hq-balcony") : "" };
+  };
   hubScene.navigationLevel = zone => zone === "hq" || zone === "hq-basement" || zone === "rainforest-under" || zone === "mirror" ? zone : null;
   hubScene.navigationFloorRevision = zone => zone === "hq" || zone === "hq-basement" ? headquarters.mainRooms.revision : 0;
-  hubScene.navigationFloor = zone => {
+  hubScene.navigationFloor = (zone, top = Infinity) => {
     const points = [];
     const add = (name, label, p, group, icon, about) => {
       points.push({ name, label, x: p.x, z: p.z, group, icon, about, marker: true });
@@ -14635,7 +14663,7 @@
     } else if (zone === "hq" || zone === "hq-basement") {
       const hq = island.headquarters, lower = zone === "hq-basement", level = lower ? hq.basement : hq;
       for (const { at, y, label, icon } of headquarters.landings) {
-        if (y !== level.floor && y !== level.balconyFloor) continue;
+        if (y > top || y !== level.floor && y !== level.balconyFloor) continue;
         const side = at.x < 0 ? "West" : "East";
         add(icon + "-" + side, label + " · " + side, at, "Ramps", icon, "Follow the ramp on the " + side.toLowerCase() + " side of the hall.");
         points[points.length - 1].mapLabel = label;
@@ -14644,10 +14672,10 @@
         add("shaft", "Open shaft", level.hole, "Landmarks", "core", "Keep clear of the opening in the middle of the basement.");
       } else {
         add("hearth", "Hearth", headquarters.hearth, "Landmarks", "forge", "The fire and benches in the middle of HQ.");
-        add("gallery", "Open gallery", { x: 0, z: -(hq.room.radius + hq.gallery.radius) / 2 }, "Landmarks", "lookout", "An open viewing platform between the two ramps to the surface.");
+        if (hq.gallery.floor <= top) add("gallery", "Open gallery", { x: 0, z: -(hq.room.radius + hq.gallery.radius) / 2 }, "Landmarks", "lookout", "An open viewing platform between the two ramps to the surface.");
       }
       for (const bay of level.outlooks) {
-        if (bay === hq.gallery) continue;
+        if (bay === hq.gallery || bay.floor > top) continue;
         const angle = (bay.startAngle + bay.endAngle) / 2, radius = bay.radius - 1.5;
         const side = (Math.cos(angle) > 0 ? "North" : "South") + (angle > 0 ? "east" : "west");
         const tier = bay.floor === level.floor ? "Lower" : "Upper";
@@ -14655,7 +14683,8 @@
           { x: Math.sin(angle) * radius, z: -Math.cos(angle) * radius }, "Landmarks", "lookout", "Open viewing platform on the " + tier.toLowerCase() + " level.");
       }
       for (const sign of headquarters.roomSigns) {
-        if (sign.basement !== lower || !headquarters.mainRooms.unifiedBedrooms && sign.room === headquarters.denSite.source && sign.room !== headquarters.denSite.room) continue;
+        if (sign.basement !== lower || sign.room.floor > top) continue;
+        if (!headquarters.mainRooms.unifiedBedrooms && sign.room === headquarters.denSite.source && sign.room !== headquarters.denSite.room) continue;
         const code = sign.node.geometry.roomLifehashSign.lines[0];
         const claimed = !headquarters.mainRooms.unifiedBedrooms && headquarters.denSites.find(site => site.room === sign.room && site.room === site.source);
         if (claimed) add(claimed.kind, claimed.spec.name, sign.room, "Landmarks", "underground", "Door sign " + code);

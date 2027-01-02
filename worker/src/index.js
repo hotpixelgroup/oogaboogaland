@@ -41,6 +41,8 @@ import { handleRepoTotems } from "./repo-totems.js";
 import { GAME_KINDS, gameName } from "./games.js";
 import { closedGame } from "./closed-game.js";
 import { handleGameSummaries } from "./game-summaries.js";
+import { gameObject } from "./native/gateway.js";
+import { gamePageStatus } from "./native/page.js";
 import { handleProfiles } from "./profiles.js";
 import { handleXLink } from "./x-link.js";
 import { handleInspect } from "./inspect.js";
@@ -83,7 +85,7 @@ const handleRoom = async (request, env, ctx) => {
   const route = await routeUpgrade(env, found.player);
   if (!route.name) {
     const full = route.code === "full";
-    inspectEdge(env, ctx, "move", found.player, { from: "unknown", to: "island", ...(full ? { result: "full" } : { result: "failed", why: route.code }) });
+    inspectEdge(env, ctx, "move", found.player, { from: "unknown", to: "admission", ...(full ? { result: "full" } : { result: "failed", why: route.code }) });
     return text(full ? "Island full" : "Admission unavailable", 503);
   }
   if (env.EQUIPMENT_ENABLED === "1") route.headers["x-player-equipment-session"] = found.session.token_hash;
@@ -104,7 +106,7 @@ const handleGame = async (request, env, url, ctx) => {
   if (!name || !env.GAMES) return text("No such game", 404);
   const found = await serviceSession(request, env);
   if (found instanceof Response) return found;
-  const hint = env.GAME_LOCATION_HINT, object = () => env.GAMES.get(env.GAMES.idFromName(name), hint ? { locationHint: hint } : undefined);
+  const object = () => gameObject(env, name);
   if (!found || kind === "blackjack" && url.search === "?rail=1") {
     if (!GAME_KINDS.get(kind).watchers) return text("Sign in first", 401);
     if (!(await allowed(env.GAME_WATCH_LIMITER, `ip:${clientIp(request)}`))) return text("Too many reconnects", 429);
@@ -114,12 +116,15 @@ const handleGame = async (request, env, url, ctx) => {
     inspectEdge(env, ctx, "limited", found.player, { which: "game" });
     return text("Too many reconnects", 429);
   }
+  // A stale tab must stop retrying before GameHost could replace a newer socket.
+  const page = gamePageStatus(env, name, url);
+  if (page !== "current") return closedGame(page === "stale");
   const extra = { "x-game-name": name, "x-game-many": url.searchParams.get("many") === "1" ? "1" : "0" };
   if (kind === "ghost-hunt" && env.HUNT_MATCHES === "1" && hunts.enabled(env)) {
     const ticket = await env.ROOM.getByName("arcade").huntOffer(found.player.id, name);
     if (!ticket) return text("Enter the arena first", 403);
     extra["x-game-hunt"] = ticket.token;
-    const match = env.GAMES.get(env.GAMES.idFromName(ticket.match), hint ? { locationHint: hint } : undefined);
+    const match = gameObject(env, ticket.match);
     return match.fetch(asPlayer(request, found, extra));
   }
   if (GAME_KINDS.get(kind).admit) extra["x-game-session"] = found.session.token_hash;
@@ -162,7 +167,7 @@ export default {
     if (url.pathname.startsWith("/poker/")) return handlePoker(request, env);
     if (url.pathname.startsWith("/auth/x/")) return handleXLink(request, env, url, ctx);
     if (url.pathname.startsWith("/auth/")) return handleAuth(request, env, url);
-    if (url.pathname.startsWith("/api/land-travel/") || url.pathname === "/x/breakwater")
+    if (url.pathname.startsWith("/api/land-travel/") || url.pathname.startsWith("/x/"))
       return handleLandTravel(request, env, url);
     if (url.pathname.startsWith("/api/totems/")) return handleTotems(request, url, env, ctx);
     if (url.pathname === "/api/repo-totems") return handleRepoTotems(request, url, env, ctx);
@@ -215,10 +220,11 @@ export default {
       ctx.waitUntil(scanInstallations(env));
       return;
     }
-    // Expire private cooldowns even if the preview has since been turned off.
-    if (env.DB) ctx.waitUntil(env.DB.prepare("DELETE FROM bedroom_knocks WHERE at <= unixepoch() - 300").run());
-    if (env.DB && env.LAND_TRAVEL_LIMITER)
+    // Expire cooldowns and unredeemed grants even after a preview's bindings are removed.
+    if (env.DB) {
+      ctx.waitUntil(env.DB.prepare("DELETE FROM bedroom_knocks WHERE at <= unixepoch() - 300").run());
       ctx.waitUntil(env.DB.prepare("DELETE FROM land_travel_grants WHERE expires_at <= unixepoch()").run());
+    }
     ctx.waitUntil(purgeExpiredSessions(env.DB));
     ctx.waitUntil(pruneTess(env.DB));
     ctx.waitUntil(pruneCloudHopperReplays(env));

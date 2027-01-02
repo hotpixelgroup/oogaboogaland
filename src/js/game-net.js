@@ -24,9 +24,15 @@
   const offers = (kind) => !!BL.net && !!BL.net.state.me && BL.net.state.games.includes(kind);
   const open = (kind, venue, { state: onState = null, motion: onMotion = null, keep = null, rail = false, relay: onRelay = null } = {}) => {
     const W = BL.gameWire, frame = W.frame();
+    // A reconnect belongs to the page that opened this link. A second tab
+    // may already have a different version of the very same game.
+    const version = BL.nativeGameVersions?.[kind];
+    const query = rail ? "?rail=1" : onRelay ? "?many=1" : "";
+    const suffix = version === undefined ? query : query + (query ? "&" : "?") + "gameVersion=" + encodeURIComponent(version);
     let ws = null, retry = 0, retryTimer = 0, pingTimer = 0, keptTimer = 0, stopped = false, offset = 0, synced = false;
     const link = {
-      state: "connecting", refused: "", id: 0, heardAt: 0,
+      state: "connecting", refused: "", reloadMessage: "", id: 0, heardAt: 0,
+      get buffered() { return ws ? ws.bufferedAmount : 0; },
       get synced() { return synced; },
       serverNow: () => Date.now() + offset,
       send: (msg) => {
@@ -93,13 +99,18 @@
         link.refused = typeof msg.reason === "string" ? msg.reason : "closed";
         stopped = true;
         teardown("refused");
+        // A closed venue, shutdown or replacement cannot be fixed with a reload.
+        if (msg.reason === "closed" && msg.reload === true && (kind === "keep" || kind === "dsb-rescue")) {
+          link.reloadMessage = kind === "keep" ? "Valhodl was updated" : "DSB Land was updated";
+          BL.hud.offerReload(link.reloadMessage, true);
+        }
       }
     };
     const connect = () => {
       if (stopped || ws) return;
       synced = false;
       link.state = "connecting";
-      ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/game/${kind}/${venue}${rail ? "?rail=1" : onRelay ? "?many=1" : ""}`);
+      ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/game/${kind}/${venue}${suffix}`);
       ws.binaryType = "arraybuffer";
       ws.onopen = () => { pingTimer = setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send("ping"); }, PING_MS); };
       ws.onmessage = onMessage;

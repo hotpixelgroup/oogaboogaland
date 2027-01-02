@@ -5,15 +5,30 @@
   const models=[],poses=new WeakMap(),elbows=new WeakMap();
   // Rigid turns from the club grip into the stock, handguard and pistol grip.
   const stockTurn=[0,Math.SQRT1_2,0,Math.SQRT1_2],guardTurn=[-.5,-.5,-.5,.5],pistolTurn=[-.5,.5,-.5,.5];
-  function template(slim,detail){
-    const m=scope.BL.oogaSculpt(slim,detail,false,false), byName=Object.fromEntries(m.parts.map(p=>[p.name,p]));
+  // A sculpt's points, normals and faces are some 160,000 small lists, wanted only while an Ooga is being built.
+  // Between builds it is kept as numbers, and `opened` lays out the same lists again.
+  const folded=({v,n,faces,...part})=>{
+    const mats=[...new Set(faces.map(f=>f[3]))],ids=new Uint16Array(faces.length*4);
+    faces.forEach((f,i)=>{for(let k=0;k<3;k++)ids[4*i+k]=f[k];ids[4*i+3]=mats.indexOf(f[3]);});
+    return {part,mats,ids,v:Float64Array.from(v.flat()),n:Float64Array.from(n.flat())};
+  };
+  const opened=({part,mats,ids,v,n})=>{
+    const points=list=>Array.from({length:list.length/3},(_,i)=>[list[3*i],list[3*i+1],list[3*i+2]]);
+    return {...part,v:points(v),n:points(n),
+      faces:Array.from({length:ids.length/4},(_,i)=>[ids[4*i],ids[4*i+1],ids[4*i+2],mats[ids[4*i+3]]])};
+  };
+  const each=(byName,change)=>Object.fromEntries(Object.entries(byName).map(([key,p])=>[key,change(p)]));
+  function sculpt(slim,detail){
+    const {parts,...m}=scope.BL.oogaSculpt(slim,detail,false,false), byName=Object.fromEntries(parts.map(p=>[p.name,p]));
     const posed=scope.BL.oogaSculpt(slim,detail,true,true);
     byName.closed=posed.parts.find(p=>p.name==="head");
     byName.club=posed.parts.find(p=>p.name==="club");
-    const sourceSide=slim?1:-1;
     byName.hold=posed.parts.find(p=>p.name===byName.club.parent);
     byName.loose=posed.parts.find(p=>p.name.startsWith("fingers")&&p!==byName.hold);
-    const colors={};
+    return {m,byName};
+  }
+  function template(slim,detail,{m,byName}){
+    const sourceSide=slim?1:-1,colors={};
     for(const [key,c] of Object.entries(m.palette))colors[key]=c.match(/../g).map(x=>parseInt(x,16));
     // Never recolour an existing template in place when another owner or outfit is built.
     const original={...colors};
@@ -98,7 +113,17 @@
     // The two close-up examples keep their original sampling. The cast
     // reuses a lighter surface of the same sculpt across every scene.
     const slim=!!traits.slim,cast=!!traits.stoneIdentity,index=+slim+(cast?2:0);
-    return models[index]??(models[index]=template(slim,cast?.46:.8));
+    const detail=cast?.46:.8,kept=models[index];
+    let open=kept?.open.deref();
+    if(open)return open;
+    if(kept)open=template(slim,detail,{m:kept.m,byName:each(kept.byName,opened)});
+    else{
+      const made=sculpt(slim,detail);
+      models[index]={m:made.m,byName:each(made.byName,folded),open:null};
+      open=template(slim,detail,made);
+    }
+    models[index].open=new WeakRef(open);
+    return open;
   }
   function club(k){
     const {mesh,grip}=shape(k.traits);
@@ -287,8 +312,14 @@
     const upper=arm.geometry,base=upper.verts.length/3;
     const {end,cols}=pattern.seam,first=end-cols;
     const index=i=>i>=first&&i<end?i-first:base+i;
-    const faces=upper.faces.concat(fore.geometry.faces.map(f=>({...f,i:f.i.map(index)})));
-    const geo={...upper,faces,verts:upper.verts.concat(pattern.rest),dynamic:true,revision:0};
+    const compact=scope.BL.compactGeometry,verts=Float64Array.from(upper.verts.concat(pattern.rest));
+    // Every clone of a body bends the same faces, so they are welded and packed once. Only the points are its own.
+    let weld=pattern.welds.get(upper);
+    if(!weld){
+      weld=compact.packMoving({faces:upper.faces.concat(fore.geometry.faces.map(f=>({...f,i:f.i.map(index)}))),verts:verts.slice(),lines:[]});
+      pattern.welds.set(upper,weld);
+    }
+    const geo=compact.moving({...upper,faces:weld.faces,verts,dynamic:true,revision:0},weld);
     arm.geometry=geo;
     const size=Math.max(geo.verts.length,poses.get(hand.geometry).loose.verts.length);
     if(size>contact.length)contact=new Float32Array(size);
@@ -380,8 +411,8 @@
     if(!pattern)return;
     fitElbow(p.armR,p.forearmR,p.fingersR);fitElbow(p.armL,p.forearmL,p.fingersL);
     if(p.loin.studyWrap?.pattern===pattern)return;
-    const geo={verts:pattern.rest.slice(),faces:pattern.faces,lines:[],characterPart:true,
-      dynamic:true,smooth:true,revision:0};
+    const geo=scope.BL.compactGeometry.moving({verts:pattern.rest.slice(),faces:pattern.cloth.faces,lines:[],characterPart:true,
+      dynamic:true,smooth:true,revision:0},pattern.cloth);
     p.loin.studyWrap={pattern,geo,right:0,left:0,tuck:0,resting:restRig(pattern.slim)};
     // Walk-ons (poker, factory) can call poseGait without the crew's cloth
     // pass. Only fit a stride here if the V2 placeholder is still in use.
@@ -882,8 +913,8 @@
     finishArm(cave,p.armR,p.forearmR,p.fingersR,-1,p.fingersR.geometry===r.loose&&!cave.camp.seat?.handProp);
     finishArm(cave,p.armL,p.forearmL,p.fingersL,1,!gun&&p.fingersL.geometry===l.loose&&!cave.traits.cigarette);
   }
-  // Only finished, rigid skins may be packed. Elbows and hems have
-  // clone-owned vertex buffers that stay editable during the animation.
+  // Only finished, rigid skins may be packed whole. Elbows and hems pack their faces
+  // alone: each clone's vertex buffer stays editable during the animation.
   function rigid(g){
     if(scope.BL.compactGeometry?.enabled)scope.BL.compactGeometry.pack(g,{immutable:true,renderOnly:true});
     return g;
@@ -1095,7 +1126,7 @@
         straight[i]-=w*(a[0]+t*(b[0]-a[0]));
         straight[i+2]-=w*(a[2]+t*(b[2]-a[2]));
       }
-      elbows.set(g,{rest:g.verts,straight,rings,seam,wrist,unit:u/ratio});
+      elbows.set(g,{rest:g.verts,straight,rings,seam,wrist,unit:u/ratio,welds:new WeakMap()});
       return g;
     }
     // Keep the rifle's reach measurements in the same units as the custom hands.
@@ -1170,6 +1201,9 @@
     skins.seated=skins.moving=pattern.upper;
     p.loin.skins.seated=lapSkin(pattern,p.loin.position,false,build,cut,indices);
     p.loin.skins.ground=lapSkin(pattern,p.loin.position,true,build,cut,indices);
+    // The laps have read the faces. Each clone's stride draws by this one packed set.
+    pattern.cloth=scope.BL.compactGeometry.packMoving({verts:pattern.rest,faces:pattern.faces,lines:[]});
+    pattern.faces=null;
     wraps.set(skins.moving,pattern);
     rigid(torso);rigid(pattern.upper);
     return body;

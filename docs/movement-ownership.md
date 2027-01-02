@@ -4,6 +4,34 @@
 `outside` coordinate frame. The logical zone stays the same when a player changes owner. One SQLite authority
 decides which owner can write for each account. The partitioned multiplayer profile enables this path.
 
+## Independent land rooms
+
+The [approved local experiment](https://github.com/OogaBoogaX/oogaboogaland/issues/2107#issuecomment-8244156582)
+shares directory transitions, writer leases, checkpoints and distance ranking with the island.
+The trusted Worker class selects the zone, object names and position limits. A land uses the SDK's
+coordinate rules at input and handoff. The island keeps its outside rules and protocol.
+
+Give each local land its own coordinator and private SQLite namespaces for `LAND_HOMES`,
+`LAND_DIRECTORY` and `MOVEMENT_OWNERS`. Their object names repeat across lands, so sharing a
+namespace would mix worlds. The operator selects `LAND_MULTIPLAYER=elastic-v1` and a bounded
+`LAND_SEATS` limit. Only the trusted caller of `HostedRoom.join` can supply a verified visitor.
+The coordinator checks access on entry and periodically thereafter. Pending joins reserve capacity.
+Breakwater's deployed room has no path to select this profile. Its [shared release](breakwater-pilot.md#shared-release)
+fills bounded groups in the existing room object and keeps each group's poses, actions and voice separate.
+A reconnect replaces an active seat or briefly prefers the previous group if a seat is free.
+
+Socket homes hold connections for their lifetime. Movement owners can change independently.
+Placement opens capacity as the population grows. After sustained quiet, the directory can move a
+sparse owner's writers onto another owner. Each listener can request batches with `{"poses":1}`
+when advertised in the roster. Older listeners keep receiving individual poses. Nearby players get
+priority, and a distant player who stops still sends a final update.
+
+Only a current writer's acknowledged pose reaches other players. A move resubmits the newest input
+under the new generation. A reconnect needs fresh admission and fences the previous writer before
+retiring the old socket. Losing a home removes its occupants together. Losing the coordinator closes
+the links and requires a fresh visit. There is no fallback to another land or to the island's Room.
+See [data kept during a visit](privacy.md#breakwater-staging).
+
 ## Outside movement and aiming
 
 The local combined profile sets `MOVEMENT_AUTHORITY=1` on the island and directory together. This
@@ -652,7 +680,8 @@ In the offline experiment with `HOME_SEATS=64`, a socket home holds 64 players a
 homes instead of 32. A home is billed for every second one of its players moves, and most of what homes send grows with
 their number. An owner still holds 32, so home n claims owners n, n + 16 and n + 32, all three its own. That
 needs `MOVEMENT_OWNER_LIMIT` at 48 or more. A new home opens once every open one has 56. The movement
-and motion Workers must agree on the home size. The directory controls new admissions and the home
+and motion Workers must agree on the home size. Set it on the island Worker too, where it only sets the seats
+`/inspect` and `/topology` show for a home. The directory controls new admissions and the home
 retains room for returning players after a limit change. On
 one Mac, offline, sending 64 players their share of a crowd of 1,000 took a home about 7% of a core. Measure it on staging
 before relying on it.

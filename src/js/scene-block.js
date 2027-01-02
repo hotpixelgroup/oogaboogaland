@@ -170,6 +170,9 @@
   const el = {};
   const blockScene = BL.deferred.scene("block", {
     id: "block", voiceZone: BL.blockWire.ZONE, renderOpts: RENDER_OPTS, root: null, camera: null, input: null, debug: null, agent: null, agentControls: null,
+    get arcadeShow() { return phase === "play" && !watchVisit && !sim.over ? "block" : null; },
+    arcadeEnd: goHome,
+    get arcadeEndNote() { return liveRound() ? "You’ll leave your team. Other players can finish the round." : null; },
     get inMotion() { return phase === "play" || fx.inMotion; },
     // A live session keeps stepping behind the controls panels: a host that stopped would freeze the round and lose its
     // seat, and a registered page would stop beating. Its Ooga stands idle meanwhile (`panelLive`).
@@ -459,7 +462,7 @@
     ["View and game", [[["X"], "Capture the mouse"], [["V"], "Change view"], [["Wheel"], "Zoom"], [["0"], "Level the camera"], [["U"], "Hide the weapons bar"], [["N"], "Hide the map"], [["Z"], "Everyone's tally (hold)"],
       [["1", "–", "4"], "Answer a quiz"], [["?"], "Help"], [["P"], "Pause"], [["Esc"], "Step back"]]]
   ];
-  const TOUCH_GROUPS = [["Controls", [[["Left stick"], "Move"], [["Drag"], "Turn and aim"], [["Jump"], "Jump, jetpack"], [["Jump"], "Break a gorilla's grip (tap fast)"], [["Fire"], "Shoot, or throw a held crate"], [["Throw"], "Throw the block"], [["Crate"], "Place a crate"], [["Lift"], "Lift or set a crate"], [["Weapons bar"], "Pick a weapon"], [["Ride"], "Zipline, catapult"], [["Your tally"], "Everyone's tally (tap)"]]]];
+  const TOUCH_GROUPS = [["Controls", [[["Left stick"], "Move"], [["Stick past its ring"], "Sprint"], [["Drag"], "Turn and aim"], [["Jump"], "Jump, jetpack"], [["Jump"], "Break a gorilla's grip (tap fast)"], [["Fire"], "Shoot, or throw a held crate"], [["Throw"], "Throw the block"], [["Crate"], "Place a crate"], [["Lift"], "Lift or set a crate"], [["Weapons bar"], "Pick a weapon"], [["Ride"], "Zipline, catapult"], [["Your tally"], "Everyone's tally (tap)"]]]];
   blockScene.controlsHelp = (touch) => ({ title: "Block Frenzy", rows: (touch ? TOUCH_GROUPS : CONTROL_GROUPS)
     .flatMap(([, rows]) => rows.map(([keys, what]) => BL.controlsHelp.row(touch ? [] : keys, what, touch ? keys.join(" / ") : ""))) });
   const SUMMARY = [[["W", "A", "S", "D"], "move"], [["Q", "E"], "turn"], [["Click"], "fires"], [["Space"], "jumps"], [["Tab"], "throws"], [["P"], "pauses"], [["Esc"], "steps back"]];
@@ -776,6 +779,8 @@
     el.board.hidden = el.results.hidden = el.helpBox.hidden = true;
     try { mapHidden = localStorage.getItem(MAP_KEY) === "1"; } catch { mapHidden = false; }
     el.strip.hidden = el.toolBar.hidden = el.feed.hidden = false;
+    el.side.textContent = `${sim.team} · First to ${sim.target}`;
+    el.side.dataset.team = sim.team;
     // The bar's icons wear the visitor's team colours.
     { const c = BM.TEAM[sim.team]; el.toolBar.style.setProperty("--block-team", c.paint); el.toolBar.style.setProperty("--block-team-deep", c.deep); el.toolBar.style.setProperty("--block-team-light", c.light); }
     el.map.hidden = mapHidden;
@@ -1054,8 +1059,14 @@
   const onTallyTap = (e) => { e.preventDefault(); if (phase === "play" && !quiz.open) setTally(tallyHeld, !tallyPinned); };
   const updateStrip = () => {
     updateTally();
-    if (!SIM.stripChanged(sim, strip)) return;
     const own = sim.flags[sim.team], theirs = sim.flags[sim.rival], me = sim.actors[0];
+    const task = sim.prep > 0 ? "Build cover around your block" :
+      me.carrying ? own.state === "home" || sim.anyTime ? "Bring their block to your zone" : "Protect the steal until yours is home" :
+      own.state === "dropped" ? "Return your dropped block" : own.state === "carried" ? "Stop their carrier" :
+      theirs.state === "carried" ? "Cover your carrier" : theirs.state === "dropped" ? "Grab the loose block" :
+      sim.rival === "blue" ? "Steal blue and get home" : "Steal red and get home";
+    if (el.task.textContent !== task) el.task.textContent = task;
+    if (!SIM.stripChanged(sim, strip)) return;
     el.scoreBlue.textContent = String(sim.score.blue);
     el.scoreRed.textContent = String(sim.score.red);
     el.own.textContent = STATE_WORDS[own.state] + (sim.anyTime && own.state !== "home" ? " · you can still score" : "");
@@ -2423,7 +2434,7 @@
     preview.wide = window.innerWidth >= PREVIEW_MIN_W;
     // The Ooga's name and the weapons preview wait for the board itself: not while the title card is up.
     const showing = preview.wide && el.intro.hidden;
-    el.previewName.hidden = !showing;
+    if (el.previewName.hidden === showing) el.previewName.hidden = !showing;
     if (el.weaponCard.hidden === showing) { el.weaponCard.hidden = !showing; show.w = 0; }
     if (show.node) show.node.visible = showing;
     // The Ooga's name is under the Ooga on show when there is one, else in the board.
@@ -3105,7 +3116,7 @@
     hooks = {};
     input = interactMod.create({ canvas: ctx.canvas, renderer, camera, hooks });
     fx = fxMod.create({ root, renderer, camera, hud, overlay: ctx.overlay, tickerAt: { x: 0, y: 8, z: 0 } });
-    for (const id of ["board", "results", "strip", "center", "struggle", "struggle-fill", "struggle-left", "struggle-meter", "struggle-word", "notice", "best", "record", "score-blue", "score-red", "own", "theirs", "time", "drop", "summary", "stats", "result-title", "mirage", "rec-mined", "rec-home", "rec-splats", "rec-splatted", "rec-mvps", "trophy-stage", "final-blue", "final-red", "trophy-time", "side-blue", "side-red", "quiz", "quiz-q", "quiz-note", "quiz-fill"]) {
+    for (const id of ["board", "results", "strip", "center", "struggle", "struggle-fill", "struggle-left", "struggle-meter", "struggle-word", "notice", "best", "record", "score-blue", "score-red", "own", "theirs", "side", "task", "time", "drop", "summary", "stats", "result-title", "mirage", "rec-mined", "rec-home", "rec-splats", "rec-splatted", "rec-mvps", "trophy-stage", "final-blue", "final-red", "trophy-time", "side-blue", "side-red", "quiz", "quiz-q", "quiz-note", "quiz-fill"]) {
       el[id.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = document.getElementById(`block-${id}`);
     }
     // On a phone the feed, map and tally start under these two panels, whose words can take a second line.
@@ -3280,7 +3291,7 @@
     paintTeams();
     nameShowcase();
     // X is the mouse-look switch here, never a descent.
-    controls = controlsMod.create({ move: document.getElementById("joy-move"), boost: hud.el.act, onAction: act, pressActions: true, thumbs: true, canDescend: () => false });
+    controls = controlsMod.create({ move: document.getElementById("joy-move"), runs: true, boost: hud.el.act, onAction: act, onDrag: (e, dx, dy) => input.orbitBy(e, dx, dy), pressActions: true, thumbs: true, canDescend: () => false });
     blockScene.agentControls = controls;
     Object.assign(hooks, {
       onHover: (hit, p) => {

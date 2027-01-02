@@ -25,6 +25,8 @@
     const ray = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0 };
     const hit = { node: null, owner: null, x: 0, y: 0, z: 0, distance: 0, type: "object" };
     const reticle = document.getElementById("weapon-reticle");
+    // Written only as it changes, as pilot.js writes it.
+    const hideReticle = (on) => { if (reticle.hidden !== on) reticle.hidden = on; };
     let savedNear = camera.near;
     const listeners = [];
     let player = null, view = "orbit", combat = false, disposed = false, jumpKey = false, jumpTap = false, run = false;
@@ -71,7 +73,7 @@
     };
     const syncCursor = () => {
       document.body.classList.toggle("aim-cursor-focused", focused && isCombat());
-      reticle.hidden = !player || !(isCombat() || grabHeld);
+      hideReticle(!player || !(isCombat() || grabHeld));
     };
     const setView = (next, zoomDistance = null) => {
       if (next === view) return;
@@ -110,8 +112,8 @@
     };
     const acceptTarget = (owner) => owner.entry !== player;
     const updateReticle = (dt) => {
-      if (!isCombat() && !grabHeld) { reticle.hidden = true; setCombatTooltip(null); return; }
-      reticle.hidden = false;
+      if (!isCombat() && !grabHeld) { hideReticle(true); setCombatTooltip(null); return; }
+      hideReticle(false);
       targetWait -= dt;
       if (targetWait > 0) return;
       targetWait = 0.05;
@@ -810,10 +812,10 @@
         player.motion.poundCharge = smashCharge;
       } else smashMeter = Math.min(smashBase, smashMeter + smashRate * dt);
       updateSmashGauge();
-      const axes = pilot.controls.read();
+      const axes = pilot.controls.read(), running = run || !!axes.sprint;
       const shoulderCombat = isCombat() && view === "shoulder";
       if (shoulderCombat && axes.shiftTap) { shoulderSide = -shoulderSide; shoulderPointActive = false; viewChanged = true; }
-      const planted = shoulderCombat && axes.peek && !run;
+      const planted = shoulderCombat && axes.peek && !running;
       peek = damp(peek, planted ? axes.x * 0.34 : 0, 14, dt);
       const moveX = planted ? 0 : axes.x, moveY = planted ? 0 : axes.y;
       // A pad's look speed lets `axes.yaw` pass 1; Q and E take only the room left, as they did at 1.
@@ -840,7 +842,7 @@
       command.jumpHeld = jumpKey || actPointer >= 0 || jumpTap;
       command.jumpPressed = jumpTap;
       moving ||= command.jumpPressed;
-      command.run = run;
+      command.run = running;
       clankers.control(command);
       jumpTap = false;
     };
@@ -1058,7 +1060,10 @@
     const controlsHelp = touch => {
       const H = BL.controlsHelp, rows = [touch ? H.row([], "Walk / climb", "Left stick") : H.movement("Walk / climb")];
       rows.push(H.row(touch ? [] : [" "], clankers.sleeping(player) ? "Wake up" : "Jump / double jump", touch ? "Action button" : ""));
-      if (!touch) {
+      if (touch) {
+        rows.push(H.row([], "Run", "Left stick, past its ring"));
+        if (!clankers.combatEnabled) rows.push(H.row([], "Beat chest", "Beat chest button"));
+      } else {
         rows.push(H.row(["shiftleft"], "Run"), H.row(BL.controls.keysFor("yawLeft", "yawRight"), "Turn the view"));
         if (!isCombat()) rows.push(H.row(BL.controls.keysFor("pitchDown", "pitchUp"), "Tilt the view"));
         if (view === "birds-eye") rows.push(H.row(BL.controls.shortcutKeys("north"), "Face north"));

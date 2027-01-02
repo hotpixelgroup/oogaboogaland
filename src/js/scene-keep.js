@@ -1468,6 +1468,7 @@
     };
     const announce = (kicker, text) => {
       const b = document.getElementById("keep-quest-banner"), over = document.getElementById("keep-quest-banner-kicker");
+      besideBadges(b);
       b.dataset.land = "false"; over.textContent = kicker; over.hidden = false;
       document.getElementById("keep-quest-banner-name").textContent = text;
       b.removeAttribute("data-show"); b.hidden = false; void b.offsetWidth; b.dataset.show = "1";
@@ -5931,7 +5932,7 @@
   // the land reads from out at sea.
   const EDGE_CANDLE = { size: 3.2, halo: 7 };
   const buildCandles = (s) => {
-    const candle = KM.waterCandle(), flame = BL.blaze.smooth(), halo = KM.candleGlow();
+    const candle = KM.waterCandle(), flame = BL.blaze.smooth(), halo = KM.candleGlow(), glow = BL.scene.boundsOf(halo).radius;
     s.candles = [];
     for (let i = 0; i < L.CANDLES.length; i++) {
       const [x, z] = L.CANDLES[i], edge = i >= L.EDGE.from;
@@ -5942,12 +5943,33 @@
         for (const turn of [0, Math.PI / 2]) addChild(node, createNode({ geometry: halo, position: { x: 0, y: KM.CANDLE.wick + 0.05, z: 0 }, rotation: { x: 0, y: turn, z: 0 }, scale: { x: EDGE_CANDLE.halo / EDGE_CANDLE.size, y: EDGE_CANDLE.halo / EDGE_CANDLE.size, z: 1 }, sightHidden: true }));
       }
       addChild(root, node);
-      s.candles.push({ node, flame: f, phase: L.hash2(Math.round(x * 3), Math.round(z)) * 40 });
+      s.candles.push({ node, flame: f, reach: (edge ? EDGE_CANDLE.halo * glow : 0) + CANDLE_ROOM, phase: L.hash2(Math.round(x * 3), Math.round(z)) * 40 });
     }
   };
+  // What the view may show: a cone round its corners, `turn` wider (radians) than they are. Set by `lookOut` once the
+  // camera stands for the frame, then asked of each thing within `r` of (x, y, z).
+  const LOOK = { x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 1, cos: 1, sin: 0, all: false };
+  const lookOut = (turn) => {
+    const p = camera.position, t = camera.target, fx = t.x - p.x, fy = t.y - p.y, fz = t.z - p.z, l = Math.hypot(fx, fy, fz) || 1;
+    const half = Math.atan(Math.tan(camera.fov / 2) * Math.hypot(1, renderer.size.width / renderer.size.height)) + turn;
+    LOOK.x = p.x; LOOK.y = p.y; LOOK.z = p.z; LOOK.fx = fx / l; LOOK.fy = fy / l; LOOK.fz = fz / l;
+    LOOK.cos = Math.cos(half); LOOK.sin = Math.sin(half); LOOK.all = !!camera.orthoMix || half > 1.5;
+  };
+  const inLook = (x, y, z, r) => {
+    const dx = x - LOOK.x, dy = y - LOOK.y, dz = z - LOOK.z, ahead = dx * LOOK.fx + dy * LOOK.fy + dz * LOOK.fz;
+    return LOOK.all || Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - ahead * ahead)) * LOOK.cos - ahead * LOOK.sin <= r;
+  };
+  // With room for a quick turn, for what must be ready before it is seen.
+  const SHOWN_TURN = 0.3, mayShow = (x, y, z, r) => { lookOut(SHOWN_TURN); return inLook(x, y, z, r); };
+  // Room round a candle for its shadow on the water.
+  const CANDLE_ROOM = 4;
   const bobCandles = (s, elapsed) => {
+    lookOut(0.05);
     for (let i = 0; i < s.candles.length; i++) {
-      const c = s.candles[i], t = elapsed + c.phase, k = 0.2 * (1 + 0.6 * BL.blaze.flare(elapsed, c.phase));
+      const c = s.candles[i];
+      // One the view cannot show is left out of the frame's walk: most of them are behind it or well aside.
+      if (!(c.node.visible = inLook(c.node.position.x, L.SEA, c.node.position.z, c.reach))) continue;
+      const t = elapsed + c.phase, k = 0.2 * (1 + 0.6 * BL.blaze.flare(elapsed, c.phase));
       c.node.position.y = L.SEA + 0.04 + Math.sin(t * 0.9) * 0.05;
       c.node.rotation.x = Math.sin(t * 0.7) * 0.08; c.node.rotation.z = Math.sin(t * 0.83 + 1) * 0.08;
       c.flame.scale.x = c.flame.scale.z = k; c.flame.scale.y = k * (1.1 + Math.sin(t * 9) * 0.1); c.flame.glow = 1;
@@ -7462,8 +7484,24 @@
     el.textContent = mark ? text.slice(0, -1) : text;
     if (mark) { const sup = document.createElement("span"); sup.className = "keep-mark"; sup.textContent = "®"; el.append(sup); }
   };
+  // On an upright touch screen the badges stand down its sides, as many columns as they need, so the words take the room
+  // between them (`--left`, `--right`), measured as they come. Under `BANNER_ROOM` pixels, as at a ship's helm on the
+  // smallest phones, no word fits there and they keep the middle.
+  const BANNER_ROOM = 110;
+  const besideBadges = (el) => {
+    const width = window.innerWidth;
+    let left = 0, right = 0;
+    if (COARSE && window.innerHeight > width) for (const badge of document.querySelectorAll(".keep-side > *, #keep-ship > *")) {
+      const q = badge.getBoundingClientRect();
+      if (!q.width) continue;
+      if (q.left + q.right < width) left = Math.max(left, q.right); else right = Math.max(right, width - q.left);
+    }
+    el.style.setProperty("--left", `${Math.ceil(left)}px`); el.style.setProperty("--right", `${Math.ceil(right)}px`);
+    el.toggleAttribute("data-beside", left + right > 0 && width - left - right - 20 >= BANNER_ROOM);
+  };
   const banner = (kicker, text, land = false) => {
     const el = document.getElementById("keep-quest-banner"), over = document.getElementById("keep-quest-banner-kicker");
+    besideBadges(el);
     el.dataset.land = String(land);
     over.textContent = kicker; over.hidden = !kicker;
     nameInto(document.getElementById("keep-quest-banner-name"), text);
@@ -7711,7 +7749,7 @@
     nameInto(el, name);
     el.removeAttribute("data-show"); el.hidden = false; void el.offsetWidth; el.dataset.show = "1";
   };
-  BL.keepArea = { show: areaShow, hide: () => { const el = document.getElementById("keep-area"); el.hidden = true; el.removeAttribute("data-show"); } };
+  BL.keepArea = { show: areaShow, banner, hide: () => { const el = document.getElementById("keep-area"); el.hidden = true; el.removeAttribute("data-show"); } };
   // The orange beam that comes down on someone or something (the crystal taken): out of the sky and
   // down onto it in `grow` seconds, an aura round it and a ring rolling out from its feet, following it and fading
   // over `life` seconds. `g` holds its beam, aura and ring nodes; `h` is how tall it stands, the look scaled from an
@@ -7870,6 +7908,8 @@
   // whom she warns is each page's own: by its visitor. Old Gunnar behind his counter (keep-gunnar.js) is told of the nearest of them.
   const NEAREST = { x: 0, y: 0, z: 0, d: Infinity };
   const nearest = (G, x, y, z) => { const d = Math.hypot(x - G.x, z - G.z); if (d < NEAREST.d) { NEAREST.x = x; NEAREST.y = y; NEAREST.z = z; NEAREST.d = d; } };
+  // What Frey and the shadow she casts reach.
+  const FREY_SHOWN = 7;
   const wardensUpdate = (s, dt, cave, elapsed) => {
     const f = s.frey, G = s.gunnar.node.position, who = cave && cave.root.position;
     NEAREST.d = Infinity;
@@ -7884,7 +7924,7 @@
     const off = Math.hypot(camera.position.x - f.at.x, camera.position.y - 1.5, camera.position.z - f.at.z);
     // Off to the castle once the visitor has sailed (or never was on the islet).
     if (off > FREY_MOVES && f.spot === L.FREY_SPOTS.islet) f.stand("court");
-    const word = leaving ? null : f.update(dt, off);
+    const word = leaving ? null : f.update(dt, off, mayShow(f.at.x, L.FREY.top / 2, f.at.z, FREY_SHOWN));
     if (word === "hail") freySays(s, freyAtCourt(s) ? FREY_LINES.court : FREY_LINES.islet);
     else if (word === "warn") freySays(s, FREY_LINES.warn);
     else if (word === "cut") audio.swish(f.at.x, L.FREY.top * 0.6, f.at.z);
@@ -8354,9 +8394,10 @@
     const out = helmLeave();
     out.textContent = "Leave helm"; out.hidden = false;
     shipBar(w);
+    BL.hud.clearToast("captain");
     // Red Sails: at a small longship's wheel, out after the red sails.
     if (!w.sw && w.at.scale < 0.2 && quests.stage("sails") === "helm" && quests.advance("sails", "hunt")) hud.toast("Quest updated: sail west and find the three ships with red sails");
-    hud.hint(COARSE ? "The stick sails and steers. Tap the water to fire at it. Drag to look, pinch out for the view from further off. Leave helm to step off." : "W S: sail · A D: steer · Mouse: lay the guns · Click: fire · Drag: look · Scroll: nearer or further · X: leave the helm", 10000);
+    hud.hint(COARSE ? "The stick sails and steers. Tap the water to fire at it. Drag to look, pinch to see further." : "W S: sail · A D: steer · Mouse: lay the guns · Click: fire · Drag: look · Scroll: nearer or further · X: leave the helm", 10000);
     return true;
   };
   // Where the helmsman steps off: a dock or a shore within reach at about the deck's height, else the deck beside the
@@ -9218,7 +9259,7 @@
     else if (kind === "thor") { const w = swRigOf(s, e[2]); if (w) audio.swordRaise(w.at.x, L.SEA + w.at.helm.y, w.at.z); }
     else if (kind === "ram") { const w = swRigOf(s, e[2]), r = swRigOf(s, e[3]); if (w && r && s.sail !== w) ramBlow(s, w, r); if (r && sw.joined && e[3] === sw.s) hud.toast("Rammed!"); }
     else if (kind === "bolt") { const w = swRigOf(s, e[2]); if (w) swBolt(s, w); }
-    else if (kind === "captain" && e[3] === me) hud.toast("You are her captain now. Take the helm.");
+    else if (kind === "captain" && e[3] === me) hud.toast("You are her captain now. Take the helm.", "captain");
     else if (kind === "halving") { if (sw.joined) { hud.toast(`Halving: islands now mine a block every ${SW.mineFor(e[2])} s.`); audio.quest(); } }
     else if (kind === "count") { if (audio && (sw.joined || SWH.state().lobby.some((r) => r[0] === me))) audio.quest(); }
   };
@@ -11649,7 +11690,7 @@
     BL.keepPack.start(root);
     keepScene.debug = {
       hud, camera, controls: pilot.controls, pilot, crew: people, cavemen: people ? people.cavemen : null,
-      keep: { get scene() { return scene; }, get avatar() { return avatar; }, spawn: (kind, ahead = 6) => { const S = FOE_KINDS.get(kind), p = avatar && avatar.root.position; if (!S || !p) return false; const yaw = avatar.root.rotation.y; scene.foes.add({ ...S, chase: "near", post: { x: p.x + Math.sin(yaw) * ahead, z: p.z + Math.cos(yaw) * ahead, y: p.y - avatar.baseY, yaw: yaw + Math.PI } }); return true; }, get audio() { return audio; }, get ferry() { return scene && scene.ferry; }, get ships() { return scene && scene.ships; }, get wakes() { return scene && scene.wakes; }, foul: (i, x, z, yaw) => shipFoul(scene.ships[i], x, z, yaw, scene), board, helm: (i) => takeHelm(scene.fleet[i]), leaveHelm: () => leaveHelm(), strike: () => skyStrike(scene) }
+      keep: { mayShow, bobCandles: (t) => bobCandles(scene, t), get scene() { return scene; }, get avatar() { return avatar; }, spawn: (kind, ahead = 6) => { const S = FOE_KINDS.get(kind), p = avatar && avatar.root.position; if (!S || !p) return false; const yaw = avatar.root.rotation.y; scene.foes.add({ ...S, chase: "near", post: { x: p.x + Math.sin(yaw) * ahead, z: p.z + Math.cos(yaw) * ahead, y: p.y - avatar.baseY, yaw: yaw + Math.PI } }); return true; }, get audio() { return audio; }, get ferry() { return scene && scene.ferry; }, get ships() { return scene && scene.ships; }, get wakes() { return scene && scene.wakes; }, foul: (i, x, z, yaw) => shipFoul(scene.ships[i], x, z, yaw, scene), board, helm: (i) => takeHelm(scene.fleet[i]), leaveHelm: () => leaveHelm(), strike: () => skyStrike(scene) }
     };
   };
 

@@ -11,7 +11,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { verifyFallbacks } from "../../scripts/character-fallbacks.mjs";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { runInNewContext } from "node:vm";
 import "../../src/js/contributor-identities.js";
 
@@ -53,6 +53,7 @@ const setup = (t) => {
       if (path === "pets/pets.json" && gh.pets) return new Response(gh.pets);
       if (path === "movements/w-s-bitcoin.json" && gh.moves) return new Response(gh.moves);
       if (path === "main-room/room-data.json" && gh.art) return new Response(gh.art);
+      if (path === "main-room/room-data-2.json" && gh.second) return new Response(gh.second);
       if (path === "main-room/room.json" && gh.room) return new Response(gh.room);
       if (path === "wardrobe/outfits.json" && gh.outfits) return new Response(gh.outfits);
       if (path === "ooga.json" && gh.manifest) return new Response(gh.manifest);
@@ -734,6 +735,46 @@ test("contract: Studio saves pets against the displayed commit, including a simu
   assert.deepEqual(gh.writes.map(input => input.fileChanges.additions.length), [1, 2]);
 });
 
+test("regression: Studio can resize, hide and restore a fitted Original without dropping the published pair", async t => {
+  const s = setup(t), { DB, env, gh, me, told } = s;
+  withApp(t, s);
+  Object.assign(env, { OOGA_PLUS_BODIES: "1", OOGA_PLUS_PETS: "1", OOGA_PLUS_LIBRARY: "1",
+    DESIGN_LIBRARY: { version: 1, bytes: 2097152 } });
+  const sizes = { original: 100, crocodile: 120 };
+  Object.assign(gh, { name: "ooga", folder: "character",
+    manifest: JSON.stringify({ standard: 2, characters: [me.login], pets: true }),
+    pets: JSON.stringify({ format: 1, active: "original", sizes }) });
+  assert.equal((await syncRepository(env, me)).error, null);
+  const copy = JSON.parse(CANONICAL), mesh = copy.geometries[copy.nodes[copy.parts.dog].geometry];
+  const colors = Buffer.from(mesh.colors, "base64");
+  colors[0]++;
+  mesh.colors = colors.toString("base64");
+  const text = JSON.stringify(copy), digest = createHash("sha256").update(text).digest("hex");
+  DB.raw.prepare("INSERT INTO ooga_body_worn(player_id,handle,digest,body,data,model_digest,pet_digest) VALUES(?,?,?,?,?,?,?)")
+    .run(me.id, me.login, digest, copy.body, gzipSync(text), DIGEST, digest);
+  for (const species of ["crocodile", null, "original"]) {
+    const pet = species && { item: "custom", version: null, size: 95, ...(species === "original" ? null : { species }) };
+    told.length = 0;
+    DB.raw.prepare("UPDATE character_repos SET saved_at = 0").run();
+    const reply = await saving(env, me, { handle: me.login, base: DIGEST, head: gh.head, pet });
+    assert.equal(reply.status, 200);
+    const [row] = (await reply.json()).characters;
+    assert.equal(row.canEditPet, true);
+    assert.equal(row.worn, digest);
+    assert.equal(row.pets.active, species);
+    if (species) assert.equal(row.pets.sizes[species], 95);
+    assert.deepEqual(told, bothRooms(digest));
+    const [active, previous] = await appearances(DB, "character", me.login, env);
+    assert.equal(active.digest, digest);
+    assert.equal(previous.digest, digest);
+    assert.notEqual(active.pets, previous.pets);
+  }
+  const [active] = await appearances(DB, "character", me.login, env);
+  DB.raw.prepare("INSERT INTO appearance_quarantine VALUES (?, ?, 'character', ?, NULL, 1)").run(active.revision, me.id, me.login);
+  DB.raw.exec("UPDATE character_published SET pets = json_set(pets, '$.active', NULL)");
+  assert.equal(DB.raw.prepare("SELECT count(*) AS n FROM ooga_body_worn").get().n, 0);
+});
+
 test("contract: pet-only edits reach both rooms without changing the character or its saved account pet", async t => {
   const { DB, env, gh, me, told } = setup(t);
   const manifest = { standard: 2, characters: [me.login], pets: true };
@@ -1099,6 +1140,33 @@ test("contract: only the owner requesting migration hints sees the layout at the
   delete env.CHARACTER_READ_LIMITER;
   assert.equal((await read("/published")).migration, undefined);
   const [visible] = await appearances(DB, "character", me.login);
+  // The linked digest and repository still match during a Studio hold.
+  // Even rolling back to that exact file cannot confirm the selection.
+  const pilot = { OOGA_PLUS_BODIES: "1", OOGA_PLUS_LIBRARY: "1", DESIGN_LIBRARY: { version: 1, bytes: 2097152 } };
+  Object.assign(env, pilot);
+  const copy = JSON.parse(CANONICAL);
+  copy.character.look.skin = "#224466";
+  const text = JSON.stringify(copy), digest = createHash("sha256").update(text).digest("hex");
+  DB.raw.prepare(`INSERT INTO appearance_previous(kind, subject, player_id, digest, body, movements, pets, data, expires)
+    SELECT 'character', handle, player_id, digest, body, movements, pets, ?, unixepoch()+604800 FROM character_published`).run(gzipSync(CANONICAL));
+  DB.raw.prepare("INSERT INTO ooga_body_worn(player_id, handle, digest, body, data) VALUES(?,?,?,?,?)")
+    .run(me.id, me.login, digest, copy.body, gzipSync(text));
+  const [selected] = await appearances(DB, "character", me.login, env);
+  assert.equal(selected.digest, digest);
+  assert.equal((await read()).migrationProgress.live, true);
+  DB.raw.prepare("INSERT INTO appearance_quarantine VALUES (?, ?, 'character', ?, NULL, 1)").run(selected.revision, me.id, me.login);
+  assert.equal((await read("/repo")).characters[0].held, true);
+  assert.deepEqual((await read()).migrationProgress, { live: false, reviewedBackup: false });
+  DB.raw.prepare("UPDATE appearance_quarantine SET replacement = ?").run(visible.revision);
+  const restored = await read();
+  assert.equal(restored.characters[0].digest, DIGEST);
+  assert.equal(restored.characters[0].worn, digest);
+  assert.equal(restored.characters[0].held, true);
+  assert.deepEqual(restored.migrationProgress, { live: false, reviewedBackup: false });
+  DB.raw.exec("DELETE FROM ooga_body_worn");
+  assert.equal((await read()).characters[0].held, undefined);
+  assert.equal((await read()).migrationProgress.live, true);
+  delete env.OOGA_PLUS_BODIES;
   DB.raw.prepare("INSERT INTO appearance_quarantine (revision, player_id, kind, subject, created_at) VALUES (?, ?, 'character', ?, 1)")
     .run(visible.revision, me.id, me.login);
   assert.deepEqual((await read()).migrationProgress, { live: false, reviewedBackup: false });
@@ -1892,6 +1960,150 @@ test("contract: the owner selects a private interior and only the visible room r
   gh.room = JSON.stringify(home);
   assert.equal((await sync()).error, null);
   assert.deepEqual((await library()).slots.map(slot => slot.name), ["Home"]);
+});
+
+test("contract: two pinned interiors update independently across old libraries, selection, withdrawal and repository transfer", async t => {
+  const { DB, env, gh, me } = setup(t);
+  const { ownerLayouts, editLayout } = await import("../src/bedroom-layouts.js");
+  const room = "B1-10", home = { format: 1, room };
+  const first = { name: "Cabin", interior: "room-data.json" }, second = { name: "Fireplace", interior: "room-data-2.json" };
+  const set = (...layouts) => { gh.room = JSON.stringify({ ...home, layouts }); };
+  const sync = () => syncRepository(env, me, { force: true });
+  const library = () => ownerLayouts(DB, me.id, true);
+  const select = async (index, version) => editLayout(DB, me.id, { room, index, action: "select", version: version || (await library()).version }, false, true);
+  const get = (query = "") => {
+    const url = new URL("https://site.test/api/characters/published?rooms=1" + query);
+    return handleCharacterRepos(new Request(url), env, url);
+  };
+  const current = async () => (await (await get("&revisions=1")).json()).rooms[0];
+  const art = rev => get("&revisions=1&interior=" + rev);
+  const bytes = day => {
+    const data = galleryData();
+    data.nodes[0].day = day;
+    return JSON.stringify(data);
+  };
+  Object.assign(env, { ENVIRONMENT: "staging", PERSONAL_BEDROOMS: "1", PERSONAL_ROOM_ART: "1" });
+  Object.assign(gh, { name: "ooga", manifest: JSON.stringify({ standard: 2, characters: [], mainRoom: true }),
+    art: bytes(1), second: bytes(.5) });
+  env.ROOM.getByName = () => ({ refreshBedrooms: async () => {} });
+  set();
+  assert.equal((await sync()).error, null);
+  set(first);
+  assert.equal((await sync()).error, null);
+  assert.ok(await select(1));
+  const cabin = await current();
+  DB.raw.exec(`UPDATE bedroom_layouts SET designs = json_remove(designs, '$.slots[1].file');
+    INSERT INTO bedroom_guests VALUES (100,200);
+    UPDATE character_repos SET error = 'main-room/room.json: invalid bedroom layouts. An enabled room may use one standalone room-data.json variation.'`);
+  const stale = (await library()).version;
+  set(second, first);
+  assert.equal((await syncRepository(env, me)).error, null);
+  assert.ok(gh.calls.some(url => url.endsWith("/" + gh.head + "/main-room/room-data-2.json")));
+  assert.deepEqual((await library()).slots.map(s => s.art), [undefined, gh.art, gh.second]);
+  assert.deepEqual(await current(), cabin);
+  assert.equal(await select(2, stale), null);
+  assert.equal((await ownerLayouts(DB, me.id)).slots.some(s => s.art), false);
+  assert.ok(await select(2));
+  const fire = await current();
+  assert.equal((await art(cabin.revision)).status, 404);
+  assert.equal((await (await art(fire.revision)).json()).art, gh.second);
+  assert.doesNotMatch(JSON.stringify(fire), /Cabin|Fireplace|room-data|geometries/);
+  assert.equal((await (await get()).json()).rooms[0].layout.interior, undefined);
+  const renamed = await editLayout(DB, me.id, { room, index: 2, action: "rename", name: "Cosy", version: (await library()).version }, false, true);
+  assert.ok(renamed);
+  set(first, second);
+  gh.art = bytes(.75);
+  for (const rejected of [null, " ".repeat(131073), "{}", bytes(.4).replace("[-3,0,1]", "[10,0,1]")]) {
+    gh.second = rejected;
+    assert.match((await sync()).error, /room-data-2.json/);
+    assert.deepEqual(await current(), fire);
+    assert.deepEqual((await library()).slots.map(s => s.art), [undefined, gh.art, bytes(.5)]);
+  }
+  gh.art = "{}";
+  gh.second = bytes(.25);
+  assert.match((await sync()).error, /room-data.json/);
+  const newer = await current();
+  assert.notEqual(newer.revision, fire.revision);
+  assert.equal((await art(fire.revision)).status, 404);
+  assert.equal((await (await art(newer.revision)).json()).art, gh.second);
+  const rollback = () => DB.raw.prepare("SELECT CAST(data AS TEXT) AS art FROM appearance_previous WHERE kind = 'room'").get()?.art;
+  assert.equal(rollback(), bytes(.5));
+  for (const interior of [first.interior, "../room-data-2.json", "room-data-3.json"]) {
+    set(first, { ...second, interior });
+    assert.match((await sync()).error, /invalid bedroom layouts/);
+    assert.deepEqual(await current(), newer);
+  }
+  set(second);
+  assert.equal((await sync()).error, null);
+  assert.equal(rollback(), bytes(.5));
+  assert.deepEqual(await current(), newer);
+  const saved = await library();
+  assert.equal(saved.active, 1);
+  assert.deepEqual(saved.slots.map(s => s.name), ["Home", "Cosy"]);
+  gh.art = bytes(.6);
+  set(first, second);
+  assert.equal((await sync()).error, null);
+  set(first);
+  assert.equal((await sync()).error, null);
+  assert.deepEqual((await current()).layout, home);
+  assert.equal(rollback(), undefined);
+  assert.equal((await art(newer.revision)).status, 404);
+  assert.equal((await library()).slots[1].art, gh.art);
+  set(first, second);
+  assert.equal((await sync()).error, null);
+  assert.ok(await select(2));
+  set();
+  assert.equal((await sync()).error, null);
+  assert.deepEqual((await library()).slots.map(s => s.name), ["Home"]);
+  set(first, second);
+  assert.equal((await sync()).error, null);
+  assert.ok(await select(1));
+  DB.raw.exec(`INSERT INTO bedroom_lighting VALUES (100,0,3,1),(100,1,7,1),(100,2,9,1);
+    INSERT INTO bedroom_interiors VALUES (100,0,5,1),(100,1,11,1),(100,2,13,1)`);
+  gh.owner = 200;
+  assert.match((await sync()).error, /own account/);
+  assert.deepEqual(JSON.parse(DB.raw.prepare("SELECT designs FROM bedroom_layouts").get().designs).slots.map(s => s.name), ["Home"]);
+  assert.deepEqual(DB.raw.prepare("SELECT bits FROM bedroom_lighting").all().map(r => r.bits), [3]);
+  assert.deepEqual(DB.raw.prepare("SELECT bits FROM bedroom_interiors").all().map(r => r.bits), [5]);
+  assert.equal(rollback(), undefined);
+  assert.equal(DB.raw.prepare("SELECT guest FROM bedroom_guests WHERE owner = 100").get().guest, 200);
+  gh.owner = me.id;
+  assert.equal((await sync()).error, null);
+  assert.deepEqual((await library()).slots.map(s => s.art), [undefined, gh.art, gh.second]);
+  assert.ok((await library()).retained);
+  assert.deepEqual((await current()).layout, home);
+
+  // An older Worker can switch from the second file to Home without
+  // identifying its rollback, or leave the first file's marker behind.
+  for (const marker of [null, { file: first.interior, interior: cabin.layout.interior }]) {
+    set(first, second);
+    assert.equal((await sync()).error, null);
+    assert.ok(await select(2));
+    assert.ok(await select(0));
+    assert.equal(rollback(), gh.second);
+    DB.raw.prepare("UPDATE bedroom_layouts SET designs = json_patch(designs, ?)").run(JSON.stringify({ rollback: marker }));
+    set(first);
+    assert.equal((await sync()).error, null);
+    assert.equal(rollback(), undefined);
+    assert.equal((await library()).slots[1].art, gh.art);
+  }
+
+  // With Home deleted, withdrawing all artwork must restore an editable
+  // Home even if the higher of two removed slots was active.
+  for (const layouts of [[first], [first, second]]) {
+    set(...layouts);
+    assert.equal((await sync()).error, null);
+    assert.ok(await select(layouts.length));
+    assert.ok(await editLayout(DB, me.id, { room, action: "delete", index: 0, version: (await library()).version }, false, true));
+    set();
+    assert.equal((await sync()).error, null);
+    const restored = await library();
+    assert.deepEqual(restored.slots.map(s => s.name), ["Home"]);
+    assert.equal(restored.active, 0);
+    assert.ok(!restored.retained);
+    assert.deepEqual((await current()).layout, home);
+    assert.ok(await editLayout(DB, me.id, { room, action: "rename", index: 0, name: "My home", version: restored.version }, false, true));
+  }
 });
 
 test("regression: Studio preserves a pushed body when the same commit requires an unclaimed interior", async t => {

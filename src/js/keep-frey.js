@@ -462,7 +462,7 @@
       const a = j * cols + i, b = a + cols, color = [pigment[a * 3], pigment[a * 3 + 1], pigment[a * 3 + 2]];
       faces.push({ i: [a, b, b + 1, a + 1], color, emissive: 0 }, { i: [a + 1 + side, b + 1 + side, b + side, a + side], color, emissive: 0 });
     }
-    const geometry = { verts, faces, lines: [], smooth: true, dynamic: true, revision: 0, vertexPigment: pigment };
+    const geometry = BL.compactGeometry.packMoving({ verts, faces, lines: [], smooth: true, dynamic: true, revision: 0, vertexPigment: pigment });
     const write = (L) => {
       for (let i = 0; i < cols; i++) {
         const o = i * 4, a = ui[o] * 3, b = ui[o + 1] * 3, c = ui[o + 2] * 3, d = ui[o + 3] * 3, wa = uw[o], wb = uw[o + 1], wc = uw[o + 2], wd = uw[o + 3];
@@ -481,9 +481,14 @@
     return { geometry, draw };
   };
   // The air: `G` her weight's pull and `AIR` how hard it holds cloth square to it and along it, all in her units.
-  const G = 9.81 / U, AIR = { square: 2.7, along: 0.5 }, WIND = [0, 0, 0], TURNS = 5, FLOOR = 0.03;
+  const G = 9.81 / U, AIR = { square: 2.7, along: 0.5 }, WIND = [0, 0, 0], TURNS = 6, FLOOR = 0.03;
   // The limbs cloth lies over (`limbsOf`), each two ends and a breadth: her trunk, her seat, her legs, and last her arms.
   const LIMBS = new Float64Array(11 * 7), BODY = 7, ALL = 11;
+  // Points kept in the world, `X`, taken with her from where she was, `from`, to where she is, `me`.
+  const along = (X, from, me) => {
+    const turn = me.yaw - from.yaw, sn = sin(turn), cs = cos(turn), fx = from.x / U, fz = from.z / U, mx = me.x / U, mz = me.z / U;
+    for (let o = 0; o < X.length; o += 3) { const x = X[o] - fx, z = X[o + 2] - fz; X[o] = mx + x * cs + z * sn; X[o + 2] = mz + z * cs - x * sn; }
+  };
   const BACK = -1, FRONT = 1, ROUND = 0;
   /**
    * A cloth hung from `node` (`joint` in the model): `nu` by `nv` cells, `lay(u, v)` where it starts, `long`, `top` and
@@ -493,17 +498,20 @@
   const weave = ({ nu, nv, joint, lay, long, top, foot, lies, held, limbs, clear = 0, stiff = 0.06, skins }) => {
     const cols = nu + 1, n = cols * (nv + 1), X = new Float64Array(n * 3), P = new Float64Array(n * 3), L = new Float64Array(n * 3), pins = cols * (held + 1), home = new Float64Array(pins * 3), was = new Float64Array(pins * 3), goal = new Float64Array(pins * 3), laid = new Float64Array(n * 3), drop = long / nv;
     for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) { const p = lay(i / nu, j / nv), o = (j * cols + i) * 3; for (let c = 0; c < 3; c++) { laid[o + c] = p[c] - joint[c]; if (o < pins * 3) home[o + c] = laid[o + c]; } }
-    // Its threads: along and down, then across each cell, then over two cells, which keeps it from creasing sharp.
+    // Its threads: over two cells, which keeps it from creasing sharp, then across each cell, then along and down. Row by
+    // row from the top, and of a row those that share no point one after another: a processor works several out at once.
     const ends = [], rests = [], gives = [], wide = (j) => lerp(top, foot, j / nv) / nu, tie = (a, b, rest, give) => { ends.push(a, b); rests.push(rest); gives.push(give); };
-    for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
-      const a = j * cols + i;
-      if (j && i < nu) tie(a, a + 1, wide(j), 1);
-      if (j < nv) tie(a, a + cols, drop, 1);
-      if (j < nv && i < nu) { const d = hypot((wide(j) + wide(j + 1)) / 2, drop); tie(a, a + cols + 1, d, 0.4); tie(a + 1, a + cols, d, 0.4); }
-      if (j && i < nu - 1) tie(a, a + 2, wide(j) * 2, stiff);
-      if (j < nv - 1) tie(a, a + cols * 2, drop * 2, 0.16);
+    for (let j = 0; j <= nv; j++) {
+      const a = j * cols, d = j < nv ? hypot((wide(j) + wide(j + 1)) / 2, drop) : 0;
+      if (j < nv - 1) for (let i = 0; i <= nu; i++) tie(a + i, a + i + cols * 2, drop * 2, 0.16);
+      if (j < nv) for (let i = 0; i < nu; i++) tie(a + i, a + i + cols + 1, d, 0.4);
+      if (j < nv) for (let i = 0; i < nu; i++) tie(a + i + 1, a + i + cols, d, 0.4);
+      if (j) for (const odd of [0, 2]) for (let i = 0; i < nu - 1; i++) if ((i & 2) === odd) tie(a + i, a + i + 2, wide(j) * 2, stiff);
+      if (j) for (const odd of [0, 1]) for (let i = odd; i < nu; i += 2) tie(a + i, a + i + 1, wide(j), 1);
+      if (j < nv) for (let i = 0; i <= nu; i++) tie(a + i, a + i + cols, drop, 1);
     }
-    const E = Uint16Array.from(ends), R = Float64Array.from(rests), K = Float64Array.from(gives), ties = R.length;
+    // `E` is where each thread's ends are in `X`, and `K` what each free end gives of it. Those from the top row, which holds still, are the first `hung`.
+    const E = Uint16Array.from(ends, (e) => e * 3), R = Float64Array.from(rests), ties = R.length, hung = gives.findIndex((_, c) => ends[c * 2] >= cols), K = Float64Array.from(gives, (k, c) => c < hung ? k : k * 0.5);
     // Its held points where her body has them now, `home` into the world.
     const pin = (to, node, me, from, count) => {
       const sn = sin(me.yaw), cs = cos(me.yaw), q = node.quaternion, px = node.position.x / S, py = node.position.y / S, pz = node.position.z / S;
@@ -513,6 +521,8 @@
     let last = 0;
     /** Hung afresh, at rest. */
     const hang = (node, me) => { last = 0; pin(X, node, me, laid, n); P.set(X); pin(goal, node, me, home, pins); };
+    /** As it lay on her when she was at `from`, at rest. */
+    const carry = (from, node, me) => { last = 0; along(X, from, me); P.set(X); pin(goal, node, me, home, pins); };
     const solve = (h, me, t) => {
       const keep = last ? min(3, h / last) : 0; last = h;
       const sn = sin(me.yaw), cs = cos(me.yaw), hh = h * h, mx = me.x / U, mz = me.z / U;
@@ -525,10 +535,16 @@
       }
       for (let o = 0; o < cols * 3; o++) X[o] = lerp(was[o], goal[o], t);
       for (let j = 1, o = cols * 3; j <= held; j++) { const k = 0.4 / j; for (let i = 0; i < cols * 3; i++, o++) X[o] += (lerp(was[o], goal[o], t) - X[o]) * k; }
-      for (let turn = 0; turn < TURNS; turn++) for (let c = 0; c < ties; c++) {
-        const ia = E[c * 2], a = ia * 3, b = E[c * 2 + 1] * 3, dx = X[b] - X[a], dy = X[b + 1] - X[a + 1], dz = X[b + 2] - X[a + 2], d = sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, k = (d - R[c]) / d * K[c] * (ia < cols ? 1 : 0.5);
-        if (ia >= cols) { X[a] += dx * k; X[a + 1] += dy * k; X[a + 2] += dz * k; }
-        X[b] -= dx * k; X[b + 1] -= dy * k; X[b + 2] -= dz * k;
+      for (let turn = 0; turn < TURNS; turn++) {
+        for (let c = 0; c < hung; c++) {
+          const a = E[c * 2], b = E[c * 2 + 1], dx = X[b] - X[a], dy = X[b + 1] - X[a + 1], dz = X[b + 2] - X[a + 2], d = sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, k = (d - R[c]) / d * K[c];
+          X[b] -= dx * k; X[b + 1] -= dy * k; X[b + 2] -= dz * k;
+        }
+        for (let c = hung; c < ties; c++) {
+          const a = E[c * 2], b = E[c * 2 + 1], ax = X[a], ay = X[a + 1], az = X[a + 2], bx = X[b], by = X[b + 1], bz = X[b + 2], dx = bx - ax, dy = by - ay, dz = bz - az, d = sqrt(dx * dx + dy * dy + dz * dz) || 1e-6, k = (d - R[c]) / d * K[c];
+          X[a] = ax + dx * k; X[a + 1] = ay + dy * k; X[a + 2] = az + dz * k;
+          X[b] = bx - dx * k; X[b + 1] = by - dy * k; X[b + 2] = bz - dz * k;
+        }
       }
       for (let j = 1, o = cols * 3; j <= nv; j++) {
         const most = drop * j * 1.015;
@@ -559,7 +575,7 @@
       for (let o = 0; o < n * 3; o += 3) { const x = X[o] - mx, z = X[o + 2] - mz; L[o] = x * cs - z * sn; L[o + 1] = X[o + 1]; L[o + 2] = x * sn + z * cs; }
       skins[coarse ? 1 : 0].draw(L);
     };
-    return { X, cols, nv, hang, step, draw, skins };
+    return { X, cols, nv, hang, carry, step, draw, skins };
   };
   const TURN = [0, 0, 0];
   // A braid: `n` lengths of `L` from a point on her head, a point at each joint, kept in the world as cloth is.
@@ -567,6 +583,7 @@
     const X = new Float64Array((n + 1) * 3), P = new Float64Array((n + 1) * 3);
     let last = 0;
     const hang = (x, y, z) => { last = 0; for (let i = 0; i <= n; i++) { X[i * 3] = x; X[i * 3 + 1] = y - i * L; X[i * 3 + 2] = z; } P.set(X); };
+    const carry = (from, me) => { last = 0; along(X, from, me); P.set(X); };
     const step = (dt, x, y, z, keep) => {
       const slow = last ? exp(-1.6 * dt) * min(3, dt / last) : 0; last = dt;
       for (let o = 3; o < (n + 1) * 3; o++) { const v = (X[o] - P[o]) * slow; P[o] = X[o]; X[o] += v - (o % 3 === 1 ? G * dt * dt : 0); }
@@ -576,7 +593,7 @@
         for (let i = 0; i < n; i++) { const a = i * 3, b = a + 3, dx = X[b] - X[a], dy = X[b + 1] - X[a + 1], dz = X[b + 2] - X[a + 2], d = hypot(dx, dy, dz) || 1e-6, k = (d - L) / d * (i ? 0.5 : 1); if (i) { X[a] += dx * k; X[a + 1] += dy * k; X[a + 2] += dz * k; } X[b] -= dx * k; X[b + 1] -= dy * k; X[b + 2] -= dz * k; }
       }
     };
-    return { X, hang, step, n };
+    return { X, hang, carry, step, n };
   };
 
   // ---------- her poses, as keep-draugr.js's ----------
@@ -639,7 +656,8 @@
 
     const now = Float64Array.from(REST), from = Float64Array.from(REST), me = { x: 0, z: 0, yaw: 0, v: 0, spin: 0 };
     const met = new WeakMap(), greet = { who: null, t: 0, gone: 0, x: 0, y: 0, z: 0, seen: false }, next = { rec: null, d: 0, x: 0, y: 0, z: 0 }, gaze = { who: null, d: 0, x: 0, y: 0, z: 0 };
-    let clock = 0, level = 2, phase = 0, amp = 0, look = 0, nod = 0, cut = -1, swing = 0, drilled = -1, blocked = false, company = false, hung = false;
+    let clock = 0, level = 2, phase = 0, amp = 0, look = 0, nod = 0, cut = -1, swing = 0, drilled = -1, blocked = false, company = false, hung = false, rests = false;
+    const left = { x: 0, z: 0, yaw: 0 };
     // Her place, and the visitor: where they are, how far (`gap`, 99 out of her way), and what she makes of them.
     let spot = SPOTS.court, mode = CALM, since = 0, landed = false, glow = 0, word = null, talking = false;
     const guest = { rec: null, x: 0, z: 0, gap: 99 };
@@ -792,9 +810,10 @@
       if (m.at >= 0 && clock - m.at < spot.again) return;
       if (!next.rec || d < next.d) { next.rec = rec; next.d = d; next.x = x; next.y = y; next.z = z; }
     };
-    /** `dt` seconds on, after this frame's `see`s, for a view `away` metres off. What came of the visitor in
+    /** `dt` seconds on, after this frame's `see`s, for a view `away` metres off, `watched` where it may show her (out of
+     *  it her cloth and braids rest as they lie on her, and go on from there). What came of the visitor in
      *  it: "hail", "warn", "cut" as she sets about a blow, "strike" as it lands on them, or null. */
-    const update = (dt, away) => {
+    const update = (dt, away, watched = true) => {
       if (!lite) {
         let to = level;
         while (to < 2 && away > FAR[to]) to++;
@@ -803,11 +822,14 @@
       }
       word = null;
       const moves = away < STILL;
+      if (!watched && !rests) { left.x = me.x; left.z = me.z; left.yaw = me.yaw; }
+      else if (watched && rests && hung) { for (const [c, on] of cloths) c.carry(left, on, me); tailOf.carry(left, me); lockOf[0].carry(left, me); lockOf[1].carry(left, me); }
+      rests = !watched;
       // Even steps, so a slow frame moves her as a quick one does.
-      if (dt > 1e-4) { const t = min(0.12, dt), n = Math.ceil(t * 60 - 0.05), h = t / n; for (let i = 0; i < n; i++) { step(h); if (moves) flow(h); } }
+      if (dt > 1e-4) { const t = min(0.12, dt), n = Math.ceil(t * 60 - 0.05), h = t / n; for (let i = 0; i < n; i++) { step(h); if (moves && watched) flow(h); } }
       // Not yet hung where she now stands (a first frame of no length), her cloth keeps the shape it had: drawn, it would
       // be measured from her last place and never seen again.
-      if (!moves) hung = false; else if (hung) draw();
+      if (!moves) hung = false; else if (hung && watched) draw();
       greet.seen = false; next.rec = gaze.who = null; blocked = company = false; guest.gap = 99;
       return word;
     };

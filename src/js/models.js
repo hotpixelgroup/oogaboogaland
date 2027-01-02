@@ -807,7 +807,10 @@
   }));
   const banana = () => createNode({ geometry: bananaGeometry() });
   const magazineBananaGeometry = cached(() => {
-    const source = bananaGeometry();
+    // On a return visit the carried banana can outlive the magazine. Give the
+    // cropped mesh its own faces without materialising the original's face cache.
+    const banana = bananaGeometry(), C = BL.compactGeometry;
+    const source = C?.storageOf(banana) ? C.unpack(banana) : banana;
     // Crop the hidden ends of each oversized indicator so a lower row cannot
     // stick past the magazine's narrower curve above it.
     return characterGeometry({ ...source, verts: source.verts.map((v, i) => i % 3 === 0 ? Math.max(-0.3, Math.min(0.3, v)) : i % 3 === 1 ? Math.min(0.25, v) : v) });
@@ -2351,7 +2354,7 @@
       for (const weapon of Object.values(skins)) for (const skin of Object.values(weapon)) live.add(skin);
       if (BL.oogaRig?.jointed(parts)) for (const key of ["armR", "armL", "forearmR", "forearmL"]) live.delete(parts[key].geometry);
       if (tint) for (const geo of [...live]) if (tint.has(geo)) live.add(tint.get(geo));
-      for (const geo of live) if (geo && geo.faces && !geo.dynamic) BL.compactGeometry.pack(geo, { immutable: true, renderOnly: true, precision: 64 });
+      for (const geo of live) if (geo && geo.faces && !geo.dynamic) BL.compactGeometry.pack(geo, { immutable: true, renderOnly: true, precision: 32 });
     }
     // The fine maps the parts were baked from are done with; the face button bakes its own when it is first asked for,
     // with its twin in the second colourway.
@@ -2370,7 +2373,7 @@
           twin.characterPart = true;
           tint.set(face, twin).set(twin, face);
         }
-        if (BL.compactGeometry?.enabled) for (const geo of twin ? [face, twin] : [face]) BL.compactGeometry.pack(geo, { immutable: true, renderOnly: true, precision: 64 });
+        if (BL.compactGeometry?.enabled) for (const geo of twin ? [face, twin] : [face]) BL.compactGeometry.pack(geo, { immutable: true, renderOnly: true, precision: 32 });
         bakes.length = 0;
       }
       return face;
@@ -2412,18 +2415,18 @@
     if (Number.isInteger(gloss) && gloss > 0 && gloss <= limit) headOpen.glossFaces = headClosed.glossFaces = gloss;
     if (Number.isInteger(glass) && glass > 0 && glass <= limit) headOpen.glassFaces = headClosed.glassFaces = glass;
   };
-  const templateFor = (traits) => {
+  const templateFor = (traits, detached = false) => {
     const key = traits.name + (traits.stoneIdentity ? "\0sculpt" : "") + (traits.equipmentBare ? "\0bare-head" : "") + (traits.wardrobeKey ? "\0" + traits.wardrobeKey : "");
     // A baked character is restored, never built: its one template stands for every build of it and its bare heads come
     // with it. Only a worn wardrobe of one made from this page's own code of it (`reproducible`) is built, from that code.
     if (traits.baked && !(traits.wardrobeKey && BL.characterBaked.reproducible(traits))) {
       const name = traits.name + "\0baked";
-      let baked = cavemen.get(name);
+      let baked = !detached && cavemen.get(name);
       if (!baked) {
         try {
           baked = BL.characterBaked.restore(traits.baked, { ...traits, wardrobeKey: undefined, equipmentBare: undefined });
         } catch (error) {
-          if (!BL.characterLive?.failBuild(traits)) throw error;
+          if (detached || !BL.characterLive?.failBuild(traits)) throw error;
           return templateFor((BL.contributors || BL.characters).traitsFor(traits.name));
         }
         // Older files embed the shared prop. Refresh just the default once per template, leaving
@@ -2431,19 +2434,23 @@
         const node = baked.parts.gunBody;
         if (node?.visible && node.geometry && node.geometry === baked.skins.gun.default && !traits.baked.hooks.includes("gear")) {
           node.geometry = baked.skins.gun.default = characterGeometry(gunGeometry(baked.traits.height, GUN_PALETTE));
-          BL.compactGeometry?.pack(node.geometry, { immutable: true, renderOnly: true, precision: 64 });
+          BL.compactGeometry?.pack(node.geometry, { immutable: true, renderOnly: true, precision: 32 });
         }
         const look = traits.baked.character.look;
         headFinish(baked, look);
         if (baked.bare) headFinish(baked.bare, look);
-        cavemen.set(name, baked);
+        if (!detached) cavemen.set(name, baked);
       }
       return baked;
     }
-    let found = cavemen.get(key);
+    let found = !detached && cavemen.get(key);
     if (!found) {
       found = buildCaveman(traits);
       headFinish(found, traits);
+      if (detached) {
+        found.detached = true;
+        return found;
+      }
       cavemen.set(key, found);
     }
     if (traits.wardrobeKey) {
@@ -2507,13 +2514,18 @@
       bareHead() {
         if (this.template.baked) return this.template.bare || { headOpen: this.template.headOpen, headClosed: this.template.headClosed, portraitHead: this.template.portraitHead };
         const worn = this.template.traits, key = traits.name + (worn.stoneIdentity ? "\0sculpt" : "") + (worn.wardrobeKey ? "\0" + worn.wardrobeKey : "");
-        let bare = bareHeads.get(key);
+        let bare = !this.template.detached && bareHeads.get(key);
         if (!bare) {
           // A fresh draw of the character's own hashes: the worn template's build has already spent its `rand`. The
           // roster's, or the cast's where a page has no roster.
-          const fresh = (BL.contributors || BL.characters).traitsFor(traits.name), body = buildCaveman({ ...(worn.wardrobeKey ? worn : fresh), stoneIdentity: worn.stoneIdentity, rand: fresh.rand, equipmentBare: true });
+          const fresh = (BL.contributors || BL.characters).traitsFor(traits.name);
+          // A publication can replace the registry before the old wardrobe
+          // comes off. Its hook names describe the new bake. Only the build
+          // still on screen has the functions that drew this head.
+          const draw = worn.wardrobeKey || fresh.baked !== worn.baked ? worn : fresh;
+          const body = buildCaveman({ ...draw, stoneIdentity: worn.stoneIdentity, rand: fresh.rand, equipmentBare: true });
           bare = { headOpen: body.headOpen, headClosed: body.headClosed, portraitHead: body.portraitHead };
-          bareHeads.set(key, bare);
+          if (!this.template.detached) bareHeads.set(key, bare);
         }
         return bare;
       } };

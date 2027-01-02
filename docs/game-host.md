@@ -5,12 +5,54 @@ own, and every page in it follows. The first is the arcade's ghost hunt (HALLOWE
 the room (`docs/auth-and-presence.md`): presence, voice, chat, nameplate poses and the visual shot relay. None of a
 hosted game's traffic passes through it.
 
+The [private hosting rehearsal](native-land-rehearsal.md#prepare-private-game-workers) builds this same
+host with one game's registry. Core keeps the existing routes and account checks. Only an explicit release
+pin sends a game to its private object, including requests to forget an account. If the selected owner
+is unavailable, never start another copy in Core. Live deployments have no such pins.
+
+In the [local browser rehearsal](native-land-rehearsal.md#rehearse-browser-connections),
+each tab keeps its own public `gameVersion` on the game socket, including retries.
+Core compares it with the selected land and Worker through `VALHODL_PAGE` or `DSB_PAGE`
+after the session and reconnect checks. An old, missing or ambiguous version gets a final
+`closed` kick before reaching the game. A marked tab also stops if Core has returned to
+unversioned hosting. Unmarked pages connect as usual when no page setting is present.
+The label grants no access and cannot choose a Worker or affect account deletion.
+
+For a release mismatch, Core adds `reload: true` to that final kick. Older clients
+still stop on `closed`. The current client offers Reload through the existing HUD
+and waits for the player to choose it. A malformed or duplicate label, inconsistent
+private settings or a closed venue gets no reload hint. DSB rescue can show the
+offer again if the player dismissed it and then tries a shared action.
+
 ## Why a game is hosted
 
 The room used to elect one player's page to run the ghost hunt and relay its state to the others. That page was
 trusted with everything. The others reported their own hits as a target and a number, which the host took as told. A
 hunt also stalled when its host's tab hid, and was lost when the host left. Hosted on the server, the rules run in one
 place no page controls, every hit is decided there, and a busy hunt costs the room nothing.
+
+## Arcade live play
+
+`/game/arcade-live/hall` is a signed-in directory and relay across island homes. It has no
+authority over cabinet ownership, game simulation, tickets, prizes or high scores. Players
+announce a listed game and slot with `play`, renew the lease while playing, and send `stop`
+on departure. The host supplies the account, display name and run number.
+
+A visitor's `glass` message replaces their subscriptions, up to four distinct runs.
+The page selects nearby visible machines. The host has no proximity check.
+The player receives a count of subscriptions. Only video cabinets send
+`picture` messages, drawn from retro game pixels or stage game state.
+The host checks the baseline JPEG envelope, size and score.
+Physical machines send `pieces` with bounded integers for the counters and moving
+parts or the wheel angle. An action and its age drive the nearby player's gesture.
+Beast Ride sends the rider's joint angles instead. Each machine checks the shape
+and ranges for its own parts and restores its idle pose when the feed stops.
+These values never enter scoring.
+The host verifies the run, sender, audience and game-specific message type.
+The game hands the host its current set of subscriber IDs with each frame. The host
+sends these frames individually, keeping large pictures out of the shared batch. Neither pictures nor directory state are checkpointed.
+Repeated visits to the same game have separate runs. End, expiry or disconnect removes
+subscriptions to that run.
 
 ## Kinds, venues and instances
 
@@ -80,6 +122,8 @@ A kind, in `games.js`:
   that connects with `?many=1` (every page with a `relay`) gets what was said in one
   `{ t: "rs", a: [[id, m], ...] }` at most every 100 ms: the first after a pause at once, and always ahead of a state,
   so an old word never follows a newer row. A page from before that gets each at once as `{ t: "r", id, m }`.
+  For a cabinet frame the game supplies `{ relay, recipients }`. The host sends one `r` directly to each
+  subscribed socket, including those that also accept batches. Pictures never enter the shared batch.
 - **What goes out.** Every tick sends the motion frame. The whole state (`{ t: "state", now, s }`) goes every
   `stateEvery` ticks and at once on a change; a page joining gets `welcome { you, kind, now, tickMs }` and the state
   at once.
@@ -95,7 +139,9 @@ A kind, in `games.js`:
   sets the alarm for it as the last page leaves (and as a restarted object finds nobody), steps the game when it fires,
   writes its record and sets the next, until `wakeAt` gives 0. The ghost hunt and the island's world have none.
 - **Private state.** A kind with `stateFor(p, now)` gives each socket its own state instead of one `state()` for
-  every page, at the welcome, on a change and every `stateEvery` ticks alike.
+  every page, at the welcome, on a change and every `stateEvery` ticks alike. When only private fields change,
+  `message` can return `{ recipients }` to send the immediate update just to those player IDs. The arcade uses
+  this for subscription counts. Regular snapshots still reach everyone.
 - **Watchers.** A watcher's socket gets a negative id of its own (never an account's) and no replacing. Watchers have
   their own cap, `limits.watchers`, inside `limits.sockets`; the rest is kept for signed-in players, and a player who
   arrives at a full instance takes the oldest watcher's place (that watcher is kicked `full`), so watchers never lock
@@ -424,6 +470,13 @@ moves it), and shows the others from the lobby's summaries, read every 20 s whil
 deals nothing on the server: each page plays its computer opponents itself, at its own practice table (`local`, stepped
 by scene-poker.js's practice loop on the practice clock), until the followed state or a summary says someone sits there,
 when the server's table takes its place and the page's hand under way is called off (`abort`).
+
+**Starting a suite game.** The [private poker pilot](ooga-plus.md#private-poker-suites)
+checks the first chair and the initial `setup` privately. While the answer is pending,
+a stand, replaced connection or change of host invalidates the request. A refusal sends
+`suiteStart` only with that player's state. On `denied` they yield the choice. On
+`retry` the host can submit it again. An admitted game keeps its original buy-in,
+succession and settlement paths even when the membership reader is unavailable.
 
 **A table's rules.** The first person to sit at a hosted table nobody sits at hosts it: their page opens Set up your
 table (blinds from the rules' `BLINDS`, 5/10 to 50/100; a starting stack from `STACKS`, 1,000 to 10,000, which a

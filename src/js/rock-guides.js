@@ -37,11 +37,68 @@
     }
     return { values: new Float32Array(values), codes: values.length <= 256 ? new Uint8Array(codes) : values.length <= 65536 ? new Uint16Array(codes) : codes };
   };
+  // Numbers rows of up to seven whole numbers in the order they are first met, and `made` holds what the caller keeps for
+  // each. It stands where a Map keyed by the row as text would: the build asks some 300,000 times, and the texts were
+  // garbage by the megabyte.
+  // A list of numbers for the build, in blocks of its own type: a plain list takes eight bytes a number with room to
+  // spare, and leaves its smaller selves behind as it grows. `all` is the whole list as one typed array.
+  const BLOCK = 256;
+  class Listing {
+    constructor(Type) { this.Type = Type; this.blocks = []; this.length = 0; }
+    push(value) {
+      const at = this.length++;
+      if (at % BLOCK === 0) this.blocks.push(new this.Type(BLOCK));
+      this.blocks[Math.floor(at / BLOCK)][at % BLOCK] = value;
+    }
+    point(x, y, z) { this.push(x); this.push(y); this.push(z); }
+    at(at) { return this.blocks[Math.floor(at / BLOCK)][at % BLOCK]; }
+    add(at, value) { this.blocks[Math.floor(at / BLOCK)][at % BLOCK] += value; }
+    all() {
+      const whole = new this.Type(this.length);
+      for (let n = 0, at = 0; n < this.blocks.length; n++, at += BLOCK) whole.set(this.blocks[n].subarray(0, this.length - at), at);
+      return whole;
+    }
+  }
+  const surfaceLists = () => ({ surfaceFaces: new Listing(Float32Array), surfaceGroups: new Listing(Uint16Array), surfaceGroupSums: new Listing(Float64Array), surfaceColumns: new Listing(Uint16Array), surfaceWallGroups: new Listing(Uint8Array), surfaceSamples: new Listing(Float32Array) });
+  const numbering = () => {
+    let rows = new Float64Array(7 * 16), links = new Int32Array(16), heads = new Int32Array(32).fill(-1);
+    const hashOf = (a, b, c, d, e, f, g) => {
+      let h = Math.imul(a, 0x9e3779b1);
+      h = Math.imul(h ^ h >>> 15 ^ b, 0x85ebca6b); h = Math.imul(h ^ h >>> 13 ^ c, 0xc2b2ae35); h = Math.imul(h ^ h >>> 15 ^ d, 0x9e3779b1);
+      h = Math.imul(h ^ h >>> 13 ^ e, 0x85ebca6b); h = Math.imul(h ^ h >>> 15 ^ f, 0xc2b2ae35); h = Math.imul(h ^ h >>> 13 ^ g, 0x9e3779b1);
+      return h ^ h >>> 16;
+    };
+    const table = { size: 0, made: [], of: (a, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0) => {
+      let slot = hashOf(a, b, c, d, e, f, g) & heads.length - 1;
+      for (let n = heads[slot]; n >= 0; n = links[n]) {
+        const at = n * 7;
+        if (rows[at] === a && rows[at + 1] === b && rows[at + 2] === c && rows[at + 3] === d && rows[at + 4] === e && rows[at + 5] === f && rows[at + 6] === g) return n;
+      }
+      if (table.size === links.length) {
+        const wider = new Float64Array(rows.length * 2), chains = new Int32Array(links.length * 2);
+        wider.set(rows); rows = wider; links = chains; heads = new Int32Array(links.length * 2).fill(-1);
+        for (let n = 0; n < table.size; n++) {
+          const at = n * 7, own = hashOf(rows[at], rows[at + 1], rows[at + 2], rows[at + 3], rows[at + 4], rows[at + 5], rows[at + 6]) & heads.length - 1;
+          links[n] = heads[own]; heads[own] = n;
+        }
+        slot = hashOf(a, b, c, d, e, f, g) & heads.length - 1;
+      }
+      const n = table.size++, at = n * 7;
+      rows[at] = a; rows[at + 1] = b; rows[at + 2] = c; rows[at + 3] = d; rows[at + 4] = e; rows[at + 5] = f; rows[at + 6] = g;
+      links[n] = heads[slot]; heads[slot] = n;
+      return n;
+    } };
+    return table;
+  };
+  // Hillsides, entrances and caves draw no creases and split into their own patches: only their columns are numbered.
+  const NO_CREASES = { made: [] };
   // A generator so a released hub's return can build it in slices behind the fade (`prepareSteps`), and the hub's boot
   // after its first paint (`createSteps`); `create` drains it.
-  const buildSteps = function* (island, slice = null) {
+  // `saved` is the walls of an earlier build of the same island (`takeUnsaved`): the sections are set up as ever and take
+  // those walls, and no face of the island is read.
+  const buildSteps = function* (island, slice = null, saved = null) {
     const H = island.headquarters, contexts = [], windowOwners = new Map();
-    const slopes = yield* BL.slopeGuides.createSteps({ island }, slice), slopeSample = { side: 0, sector: 0 };
+    const slopes = saved ? null : yield* BL.slopeGuides.createSteps({ island }, slice), slopeSample = { side: 0, sector: 0 };
     const probe = { distance: Infinity, floor: 0, side: 0, station: 0 };
     yield* pause(slice);
     // Ramp routes are immutable: keep each segment's exact measures instead of rebuilding per point query.
@@ -94,8 +151,8 @@
       const floor = kind === "ramp" ? source.to.y : source.floor;
       const height = kind === "ramp" ? basement ? H.basement.height : 3.5 : source.ceiling - floor;
       const ceiling = kind === "ramp" ? source.samples[0].y + height : source.ceiling;
-      const context = { kind, index, basement, source, sx, sz, floor, ceiling, height, windows: [], groups: new Map(), surfaceFaces: [], surfaceGroupMap: new Map(), surfaceGroups: [], surfaceGroupSums: [], surfaceColumns: [], surfaceColumnMap: new Map(), surfaceCodes: null, surfaceValues: null, surfaceCount: 0, surfaceGroupCount: 0, lines: null, count: 0, bounds: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), searchBounds: new Float64Array([Infinity, floor - 0.4, Infinity, -Infinity, ceiling + 0.4, -Infinity]) };
-      context.walls = []; context.wallMap = new Map(); context.surfaceWallGroups = []; context.surfaceSamples = [];
+      const context = { kind, index, basement, source, sx, sz, floor, ceiling, height, windows: [], groups: numbering(), stretches: new Listing(Float64Array), stretchLinks: new Listing(Int32Array), ...surfaceLists(), surfaceGroupMap: numbering(), surfaceColumnMap: numbering(), surfaceCodes: null, surfaceValues: null, surfaceCount: 0, surfaceGroupCount: 0, lines: null, count: 0, bounds: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), searchBounds: new Float64Array([Infinity, floor - 0.4, Infinity, -Infinity, ceiling + 0.4, -Infinity]) };
+      context.walls = []; context.wallMap = new Map();
       const search = context.searchBounds;
       const outlooks = kind === "common" ? (basement ? H.basement : H).outlooks : null;
       const balconies = kind === "common" ? basement ? H.basement.balconies : H.balconies : null;
@@ -125,9 +182,9 @@
         }
       }
       context.contains = (x, y, z, margin = 0.38, includeWindows = true) => {
-        if (includeWindows) for (const window of context.windows) for (const frustum of window.flare.frusta) {
+        if (includeWindows) for (let w = 0; w < context.windows.length; w++) for (let f = 0, { frusta } = context.windows[w].flare; f < frusta.length; f++) {
           let inside = true;
-          for (const plane of frustum.planes) if (plane[0] * x + plane[1] * y + plane[2] * z > plane[3] + margin) { inside = false; break; }
+          for (let n = 0, { planes } = frusta[f], plane; n < planes.length; n++) if ((plane = planes[n])[0] * x + plane[1] * y + plane[2] * z > plane[3] + margin) { inside = false; break; }
           if (inside) return true;
         }
         if (kind === "ramp") {
@@ -141,12 +198,13 @@
           const radius = Math.hypot(x - source.x, z - source.z), angle = Math.atan2(x - source.x, source.z - z);
           const angularMargin = radius > margin ? margin / radius : 0;
           if (radius <= source.radius + margin) return true;
-          for (const bay of outlooks) {
+          for (let n = 0; n < outlooks.length; n++) {
+            const bay = outlooks[n];
             if (y < bay.floor - margin || y > bay.floor + H.basement.height + margin) continue;
             if (radius < bay.turn - margin && Math.abs(angle) < bay.throat - angularMargin) continue;
             if (radius <= bay.radius + margin && angle >= bay.startAngle - angularMargin && angle <= bay.endAngle + angularMargin) return true;
           }
-          if (balconies) for (const balcony of balconies) if (y >= balcony.floor - margin && balconyContains(balcony, radius, angle, margin)) return true;
+          if (balconies) for (let n = 0; n < balconies.length; n++) if (y >= balconies[n].floor - margin && balconyContains(balconies[n], radius, angle, margin)) return true;
           return false;
         }
         const dx = x - source.x, dz = z - source.z, along = dx * sx + dz * sz, across = Math.abs(dx * -sz + dz * sx);
@@ -181,7 +239,7 @@
     // Wall faces are clipped at that same piecewise-linear floor during build.
     const floorVertices = new Map();
     const floorKey = (context, x, z) => `${context.basement ? 1 : 0}:${context.index}:${round(x)},${round(z)}`;
-    for (const face of island.rampFaces) {
+    if (!saved) for (const face of island.rampFaces) {
       if (due(slice, 63)) yield* pause(slice);
       if (!face.headquartersRamp && !face.headquartersBasementRamp) continue;
       const v = island.geometry.verts;
@@ -215,12 +273,35 @@
       const a = floorCorner(grid, context, gx, gz), b = floorCorner(grid, context, gx, gz + 1), c = floorCorner(grid, context, gx + 1, gz + 1), d = floorCorner(grid, context, gx + 1, gz);
       return tz >= tx ? a * (1 - tz) + b * (tz - tx) + c * tx : a * (1 - tx) + c * tz + d * (tx - tz);
     };
+    // The build cuts faces up some 800,000 times, and nothing it cuts outlives the face. So its polygons and their corners
+    // come from one pool, which each face starts again and each cell of a split hands back: made afresh, they and the
+    // iterators of the loops below were hundreds of megabytes that Safari let pile up. Loops here count for the same reason.
+    const lists = [], corners = [];
+    let listsUsed = 0, cornersUsed = 0;
+    const listOf = (from = null) => {
+      const list = lists[listsUsed++] ||= [];
+      list.length = 0;
+      if (from) for (let n = 0; n < from.length; n++) list.push(from[n]);
+      return list;
+    };
+    const cornerOf = (x, y, z) => { const p = corners[cornersUsed++] ||= [0, 0, 0]; p[0] = x; p[1] = y; p[2] = z; return p; };
+    const cornersOf = (face) => {
+      listsUsed = cornersUsed = 0;
+      const points = listOf();
+      for (let n = 0; n < face.i.length; n++) { const at = face.i[n] * 3; points.push(cornerOf(v[at], v[at + 1], v[at + 2])); }
+      return points;
+    };
+    // A polygon the plane does not cut comes back as it is, so nobody writes into a list this returns.
     const clipFace = (points, axis, value, direction) => {
-      const output = [];
+      let inside = 0;
+      for (let n = 0; n < points.length; n++) if ((points[n][axis] - value) * direction >= 0) inside++;
+      if (inside === points.length) return points;
+      const output = listOf();
+      if (!inside) return output;
       for (let n = 0; n < points.length; n++) {
         const a = points[n], b = points[(n + 1) % points.length], da = (a[axis] - value) * direction, db = (b[axis] - value) * direction;
         if (da >= 0) output.push(a);
-        if ((da < 0) !== (db < 0)) { const t = da / (da - db); output.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
+        if ((da < 0) !== (db < 0)) { const t = da / (da - db); output.push(cornerOf(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)); }
       }
       return output;
     };
@@ -234,17 +315,19 @@
     };
     const splitFace = (points, size, visit, height = size) => {
       let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      for (const p of points) { minX = Math.min(minX, p[0]); minY = Math.min(minY, p[1]); minZ = Math.min(minZ, p[2]); maxX = Math.max(maxX, p[0]); maxY = Math.max(maxY, p[1]); maxZ = Math.max(maxZ, p[2]); }
+      for (let n = 0; n < points.length; n++) { const p = points[n]; minX = Math.min(minX, p[0]); minY = Math.min(minY, p[1]); minZ = Math.min(minZ, p[2]); maxX = Math.max(maxX, p[0]); maxY = Math.max(maxY, p[1]); maxZ = Math.max(maxZ, p[2]); }
       const flatX = maxX - minX < EPS, flatY = maxY - minY < EPS, flatZ = maxZ - minZ < EPS;
       const px0 = Math.floor((minX + (flatX ? 0 : EPS)) / size), px1 = Math.floor((maxX - (flatX ? 0 : EPS)) / size);
       const py0 = Math.floor((minY + (flatY ? 0 : EPS)) / height), py1 = Math.floor((maxY - (flatY ? 0 : EPS)) / height);
       const pz0 = Math.floor((minZ + (flatZ ? 0 : EPS)) / size), pz1 = Math.floor((maxZ - (flatZ ? 0 : EPS)) / size);
       for (let px = px0; px <= px1; px++) for (let pz = pz0; pz <= pz1; pz++) for (let py = py0; py <= py1; py++) {
+        const listsKept = listsUsed, cornersKept = cornersUsed;
         let polygon = points;
         if (!flatX) { polygon = clipFace(polygon, 0, px * size, 1); polygon = clipFace(polygon, 0, (px + 1) * size, -1); }
         if (!flatZ) { polygon = clipFace(polygon, 2, pz * size, 1); polygon = clipFace(polygon, 2, (pz + 1) * size, -1); }
         if (!flatY) { polygon = clipFace(polygon, 1, py * height, 1); polygon = clipFace(polygon, 1, (py + 1) * height, -1); }
         if (polygon.length >= 3) visit(polygon);
+        listsUsed = listsKept; cornersUsed = cornersKept;
       }
     };
     const outdoorContextAt = (gx, gz, frontage = -1, side = -1, sector = -1) => {
@@ -253,7 +336,7 @@
       if (context) return context;
       const minX = gx * OUTDOOR_CHUNK, minZ = gz * OUTDOOR_CHUNK, maxX = minX + OUTDOOR_CHUNK, maxZ = minZ + OUTDOOR_CHUNK;
       const wall = { key: 0, bounds: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), distance: Infinity, target: 0, phase: 0, perceived: false, visibleMin: Infinity, visibleMax: -Infinity, surfaceTree: null, surfaceOrder: null };
-      context = { kind: "surface", index: outdoorContexts.length, basement: false, source: { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 }, floor: -Infinity, ceiling: Infinity, height: Infinity, windows: [], groups: new Map(), surfaceFaces: [], surfaceGroupMap: new Map(), surfaceGroups: [], surfaceGroupSums: [], surfaceColumns: [], surfaceColumnMap: new Map(), surfaceWallGroups: [], surfaceSamples: [], walls: [wall], wallMap: new Map([[0, 0]]), lines: null, count: 0, bounds: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), searchBounds: new Float64Array([minX, -Infinity, minZ, maxX, Infinity, maxZ]) };
+      context = { kind: "surface", index: outdoorContexts.length, basement: false, source: { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 }, floor: -Infinity, ceiling: Infinity, height: Infinity, windows: [], groups: NO_CREASES, ...surfaceLists(), surfaceGroupMap: null, surfaceColumnMap: numbering(), walls: [wall], wallMap: new Map([[0, 0]]), lines: null, count: 0, bounds: new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), searchBounds: new Float64Array([minX, -Infinity, minZ, maxX, Infinity, maxZ]) };
       context.contains = (x, y, z, margin = 0) => x >= minX - margin && x <= maxX + margin && z >= minZ - margin && z <= maxZ + margin;
       if (side >= 0) {
         context.source.slopeSide = side; context.source.sector = sector;
@@ -271,38 +354,38 @@
         context.walls.length = 0;
         for (let section = 0; section < 3; section++) context.walls.push({ ...wall, key: section, bounds: new Float32Array(wall.bounds) });
       }
+      context.made = [gx, gz, frontage, side, sector];
       outdoorMap.set(key, context); outdoorContexts.push(context);
       return context;
     };
     const appendOutdoor = (context, polygon, nx, ny, nz, wallIndex = 0) => {
       if (!faceHasArea(polygon)) return;
       let cx = 0, cy = 0, cz = 0;
-      for (const p of polygon) { cx += p[0]; cy += p[1]; cz += p[2]; }
+      for (let n = 0; n < polygon.length; n++) { const p = polygon[n]; cx += p[0]; cy += p[1]; cz += p[2]; }
       cx /= polygon.length; cy /= polygon.length; cz /= polygon.length;
       const group = context.surfaceGroupSums.length / 4, wall = context.walls[wallIndex], bounds = wall.bounds;
-      context.surfaceGroupSums.push(cx, cy, cz, 1); context.surfaceWallGroups.push(wallIndex);
-      let column = group;
+      context.surfaceGroupSums.point(cx, cy, cz); context.surfaceGroupSums.push(1); context.surfaceWallGroups.push(wallIndex);
+      let column;
       if (Math.abs(ny) <= 0.1) {
-        const key = Math.abs(nx) > Math.abs(nz) ? `x:${Math.sign(nx)}:${round(cx)}:${Math.floor(cz / OUTDOOR_PATCH)}` : `z:${Math.sign(nz)}:${Math.floor(cx / OUTDOOR_PATCH)}:${round(cz)}`;
-        column = context.surfaceColumnMap.get(key);
-        if (column === undefined) { column = context.surfaceColumnMap.size; context.surfaceColumnMap.set(key, column); }
-      } else { column = context.surfaceColumnMap.size; context.surfaceColumnMap.set(`t:${group}`, column); }
+        column = Math.abs(nx) > Math.abs(nz) ? context.surfaceColumnMap.of(0, Math.sign(nx), round(cx), Math.floor(cz / OUTDOOR_PATCH))
+          : context.surfaceColumnMap.of(1, Math.sign(nz), Math.floor(cx / OUTDOOR_PATCH), round(cz));
+      } else column = context.surfaceColumnMap.of(2, group);
       context.surfaceColumns.push(column);
       const direction = island.clearAt(cx + nx * 0.025, cy + ny * 0.025, cz + nz * 0.025, 0, 0) ? 0.025 : -0.025;
-      context.surfaceSamples.push(cx + nx * direction, cy + ny * direction, cz + nz * direction);
-      for (const point of polygon) for (let axis = 0; axis < 3; axis++) {
-        bounds[axis] = Math.min(bounds[axis], point[axis]); bounds[axis + 3] = Math.max(bounds[axis + 3], point[axis]);
+      context.surfaceSamples.point(cx + nx * direction, cy + ny * direction, cz + nz * direction);
+      for (let n = 0; n < polygon.length; n++) for (let axis = 0; axis < 3; axis++) {
+        const value = polygon[n][axis]; bounds[axis] = Math.min(bounds[axis], value); bounds[axis + 3] = Math.max(bounds[axis + 3], value);
       }
       for (let fan = 1; fan + 1 < polygon.length; fan++) {
         if (!triangleHasArea(polygon[0], polygon[fan], polygon[fan + 1])) continue;
-        for (const point of [polygon[0], polygon[fan], polygon[fan + 1]]) context.surfaceFaces.push(point[0], point[1], point[2]);
+        for (let n = 0; n < 3; n++) { const p = polygon[n ? fan + n - 1 : 0]; context.surfaceFaces.point(p[0], p[1], p[2]); }
         context.surfaceGroups.push(group);
       }
     };
     const appendOutdoorFace = (points, nx, ny, nz) => {
       const emit = (polygon, frontage, section, side, sector) => splitFace(polygon, frontage ? island.unit : OUTDOOR_PATCH, (part) => {
         let x = 0, y = 0, z = 0;
-        for (const p of part) { x += p[0]; y += p[1]; z += p[2]; }
+        for (let n = 0; n < part.length; n++) { const p = part[n]; x += p[0]; y += p[1]; z += p[2]; }
         x /= part.length; y /= part.length; z /= part.length;
         if (ny > 0.9 && y < island.surfaceAt(x, z) - EPS) return;
         const context = frontage ? outdoorContextAt(0, 0, frontage - 1) : outdoorContextAt(Math.floor(x / OUTDOOR_CHUNK), Math.floor(z / OUTDOOR_CHUNK), -1, side, sector);
@@ -311,7 +394,7 @@
       if (ny > 0.9) {
         splitFace(points, island.unit, (part) => {
           let x = 0, y = 0, z = 0;
-          for (const p of part) { x += p[0]; y += p[1]; z += p[2]; }
+          for (let n = 0; n < part.length; n++) { const p = part[n]; x += p[0]; y += p[1]; z += p[2]; }
           x /= part.length; y /= part.length; z /= part.length;
           if (slopes.classify(x, y, z, nx, ny, nz, slopeSample)) emit(part, 0, 0, slopeSample.side, slopeSample.sector);
         });
@@ -321,7 +404,7 @@
       // Take ownership from the actual flattened air columns before sky clipping, not a padded box round the mesh.
       const axis = Math.abs(nx) > Math.abs(nz) ? 2 : 0, origin = island.sightGrid[axis === 0 ? 1 : 3];
       let min = Infinity, max = -Infinity, top = -Infinity, x = 0, z = 0;
-      for (const p of points) { min = Math.min(min, p[axis]); max = Math.max(max, p[axis]); top = Math.max(top, p[1]); x += p[0]; z += p[2]; }
+      for (let n = 0; n < points.length; n++) { const p = points[n]; min = Math.min(min, p[axis]); max = Math.max(max, p[axis]); top = Math.max(top, p[1]); x += p[0]; z += p[2]; }
       x /= points.length; z /= points.length;
       let start = min, previous = NaN, frontage = 0, section = 0, side = -1, sector = -1;
       const flush = (end) => {
@@ -359,24 +442,24 @@
     };
     const rampWallFaces = (context, points, nx, ny, nz) => {
       let low = false;
-      for (const p of points) if (p[1] < floorAt(context, p[0], p[2]) + island.unit) low = true;
-      if (!low) return [points];
+      for (let n = 0; n < points.length; n++) if (points[n][1] < floorAt(context, points[n][0], points[n][2]) + island.unit) low = true;
+      const faces = listOf();
+      if (!low) { faces.push(points); return faces; }
       // Vertical voxel panels split only along their horizontal axis; each lower edge matches one floor grid edge.
       const axis = Math.abs(nx) > Math.abs(nz) ? 2 : 0, origin = island.sightGrid[axis === 0 ? 1 : 3], unit = island.unit;
       let min = Infinity, max = -Infinity, bottom = Infinity;
-      for (const p of points) { min = Math.min(min, p[axis]); max = Math.max(max, p[axis]); bottom = Math.min(bottom, p[1]); }
-      const faces = [];
+      for (let n = 0; n < points.length; n++) { const p = points[n]; min = Math.min(min, p[axis]); max = Math.max(max, p[axis]); bottom = Math.min(bottom, p[1]); }
       for (let cell = Math.floor((min - origin) / unit); cell < Math.ceil((max - origin) / unit); cell++) {
-        const part = clipFace(clipFace(points, axis, origin + cell * unit, 1), axis, origin + (cell + 1) * unit, -1), output = [];
+        const part = listOf(clipFace(clipFace(points, axis, origin + cell * unit, 1), axis, origin + (cell + 1) * unit, -1)), output = listOf();
         // A cut voxel can start just above the slope: snap that last fraction of a cell to the floor or a notch is left.
         for (let n = 0; n < part.length; n++) {
           const p = part[n], floor = floorAt(context, p[0], p[2]);
-          if (Math.abs(p[1] - bottom) < EPS && p[1] > floor && p[1] - floor < unit) part[n] = [p[0], floor, p[2]];
+          if (Math.abs(p[1] - bottom) < EPS && p[1] > floor && p[1] - floor < unit) part[n] = cornerOf(p[0], floor, p[2]);
         }
         for (let n = 0; n < part.length; n++) {
           const a = part[n], b = part[(n + 1) % part.length], da = a[1] - floorAt(context, a[0], a[2]), db = b[1] - floorAt(context, b[0], b[2]);
           if (da >= 0) output.push(a);
-          if ((da < 0) !== (db < 0)) { const t = da / (da - db); output.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
+          if ((da < 0) !== (db < 0)) { const t = da / (da - db); output.push(cornerOf(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)); }
         }
         if (output.length >= 3) faces.push(output);
       }
@@ -387,11 +470,14 @@
       if (length < EPS) return;
       dx /= length; dy /= length; dz /= length;
       if (Math.abs(dx) > EPS ? dx < 0 : Math.abs(dy) > EPS ? dy < 0 : dz < 0) { dx = -dx; dy = -dy; dz = -dz; }
-      const key = `${round(dx)},${round(dy)},${round(dz)}:${round(ay * dz - az * dy)},${round(az * dx - ax * dz)},${round(ax * dy - ay * dx)}`;
-      let group = context.groups.get(key);
-      if (!group) { group = { ax, ay, az, dx, dy, dz, origin: ax * dx + ay * dy + az * dz, spans: [] }; context.groups.set(key, group); }
+      const number = context.groups.of(round(dx), round(dy), round(dz), round(ay * dz - az * dy), round(az * dx - ax * dz), round(ax * dy - ay * dx));
+      const group = context.groups.made[number] ||= { ax, ay, az, dx, dy, dz, origin: ax * dx + ay * dy + az * dz, last: -1 };
       const a = ax * dx + ay * dy + az * dz, b = bx * dx + by * dy + bz * dz;
-      group.spans.push({ lo: Math.min(a, b), hi: Math.max(a, b), priority });
+      // A line's stretches are chained back from its last: where one starts and ends, then the one before it and its priority.
+      const { stretches, stretchLinks } = context, next = stretches.length / 2;
+      stretches.push(Math.min(a, b)); stretches.push(Math.max(a, b));
+      stretchLinks.push(group.last); stretchLinks.push(priority);
+      group.last = next;
     };
     const relevant = (context, x, y, z, vertical, windowOwner) => {
       if (context.kind !== "ramp" && (y < context.floor - EPS || y > context.ceiling + EPS)) return 0;
@@ -439,7 +525,7 @@
     };
     const appendInteriorSurface = (context, polygon, nx, ny, nz) => {
       let tx = 0, ty = 0, tz = 0;
-      for (const point of polygon) { tx += point[0]; ty += point[1]; tz += point[2]; }
+      for (let n = 0; n < polygon.length; n++) { const point = polygon[n]; tx += point[0]; ty += point[1]; tz += point[2]; }
       tx /= polygon.length; ty /= polygon.length; tz /= polygon.length;
       const direction = island.clearAt(tx + nx * 0.025, ty + ny * 0.025, tz + nz * 0.025, 0, 0) ? 0.025 : -0.025;
       if (!surfaceRelevant(context, tx, ty, tz, ny * Math.sign(direction))) return false;
@@ -456,29 +542,30 @@
       // The outline mask strokes its polygons, so such zero-area remnants must be omitted.
       if (!faceHasArea(polygon)) return false;
       const wall = wallAt(context, tx, tz), bounds = context.walls[wall].bounds;
-      for (const point of polygon) for (let axis = 0; axis < 3; axis++) {
-        const value = point[axis]; bounds[axis] = Math.min(bounds[axis], value); bounds[axis + 3] = Math.max(bounds[axis + 3], value);
+      for (let n = 0; n < polygon.length; n++) for (let axis = 0; axis < 3; axis++) {
+        const value = polygon[n][axis]; bounds[axis] = Math.min(bounds[axis], value); bounds[axis + 3] = Math.max(bounds[axis + 3], value);
       }
       for (let fan = 1; fan + 1 < polygon.length; fan++) {
         if (!triangleHasArea(polygon[0], polygon[fan], polygon[fan + 1])) continue;
         let cx = 0, cy = 0, cz = 0;
-        for (const point of [polygon[0], polygon[fan], polygon[fan + 1]]) {
-          context.surfaceFaces.push(point[0], point[1], point[2]);
+        for (let n = 0; n < 3; n++) {
+          const point = polygon[n ? fan + n - 1 : 0];
+          context.surfaceFaces.point(point[0], point[1], point[2]);
           cx += point[0]; cy += point[1]; cz += point[2];
         }
         cx /= 3; cy /= 3; cz /= 3;
         // Opposite faces must keep separate exposed-air samples.
         // A sample retreated toward the actor can be buried on a self-hidden facet.
-        const key = `${wall}:${Math.round(nx * 4)},${Math.round(ny * 4)},${Math.round(nz * 4)}:${Math.floor(cx / SURFACE_PATCH)},${Math.floor(cy / SURFACE_PATCH)},${Math.floor(cz / SURFACE_PATCH)}`;
-        let group = context.surfaceGroupMap.get(key);
-        if (group === undefined) {
-          group = context.surfaceGroupSums.length / 4; context.surfaceGroupMap.set(key, group); context.surfaceGroupSums.push(0, 0, 0, 0);
+        const group = context.surfaceGroupMap.of(wall, Math.round(nx * 4), Math.round(ny * 4), Math.round(nz * 4), Math.floor(cx / SURFACE_PATCH), Math.floor(cy / SURFACE_PATCH), Math.floor(cz / SURFACE_PATCH));
+        if (group === context.surfaceGroupSums.length / 4) {
+          context.surfaceGroupSums.point(0, 0, 0); context.surfaceGroupSums.push(0);
           context.surfaceWallGroups.push(wall);
           const sampleDirection = island.clearAt(cx + nx * 0.025, cy + ny * 0.025, cz + nz * 0.025, 0, 0) ? 0.025 : -0.025;
-          context.surfaceSamples.push(cx + nx * sampleDirection, cy + ny * sampleDirection, cz + nz * sampleDirection);
+          context.surfaceSamples.point(cx + nx * sampleDirection, cy + ny * sampleDirection, cz + nz * sampleDirection);
         }
         context.surfaceGroups.push(group);
-        context.surfaceGroupSums[group * 4] += cx; context.surfaceGroupSums[group * 4 + 1] += cy; context.surfaceGroupSums[group * 4 + 2] += cz; context.surfaceGroupSums[group * 4 + 3]++;
+        const sums = context.surfaceGroupSums;
+        sums.add(group * 4, cx); sums.add(group * 4 + 1, cy); sums.add(group * 4 + 2, cz); sums.add(group * 4 + 3, 1);
       }
       return true;
     };
@@ -494,7 +581,7 @@
     };
     // No point of a box lies inside planes that its nearest corner already fails.
     const boxOutside = (planes, minX, minY, minZ, maxX, maxY, maxZ) => {
-      for (const plane of planes) if (plane[0] * (plane[0] < 0 ? maxX : minX) + plane[1] * (plane[1] < 0 ? maxY : minY) + plane[2] * (plane[2] < 0 ? maxZ : minZ) > plane[3] + EPS * 8 + 1e-9) return true;
+      for (let n = 0, plane; n < planes.length; n++) if ((plane = planes[n])[0] * (plane[0] < 0 ? maxX : minX) + plane[1] * (plane[1] < 0 ? maxY : minY) + plane[2] * (plane[2] < 0 ? maxZ : minZ) > plane[3] + EPS * 8 + 1e-9) return true;
       return false;
     };
     const v = island.geometry.verts, candidates = new Uint8Array(contexts.length), faceContexts = new Uint8Array(contexts.length);
@@ -523,23 +610,24 @@
     const isReveal = (face, cell, minX, minY, minZ, maxX, maxY, maxZ, cx, cy, cz) => {
       // The four reveal planes identify side panels, sills and soffits.
       // A normal-angle cutoff would misclassify them on steep flares.
-      for (const frustum of cell.frusta) {
+      for (let f = 0; f < cell.frusta.length; f++) {
+        const frustum = cell.frusta[f], { planes } = frustum;
         if (boxOutside(frustum.planes, minX, minY, minZ, maxX, maxY, maxZ)) continue;
         let inside = cx !== undefined;
-        if (inside) for (const plane of frustum.planes) if (plane[0] * cx + plane[1] * cy + plane[2] * cz > plane[3] + EPS * 8) { inside = false; break; }
+        if (inside) for (let n = 0, plane; n < planes.length; n++) if ((plane = planes[n])[0] * cx + plane[1] * cy + plane[2] * cz > plane[3] + EPS * 8) { inside = false; break; }
         // A quad can straddle the opening with its center outside; one triangulated half still belongs to the sill.
-        if (!inside) for (const index of face.i) {
-          const at = index * 3;
+        if (!inside) for (let k = 0; k < face.i.length; k++) {
+          const at = face.i[k] * 3;
           inside = true;
-          for (const plane of frustum.planes) if (plane[0] * v[at] + plane[1] * v[at + 1] + plane[2] * v[at + 2] > plane[3] + EPS * 8) { inside = false; break; }
+          for (let n = 0, plane; n < planes.length; n++) if ((plane = planes[n])[0] * v[at] + plane[1] * v[at + 1] + plane[2] * v[at + 2] > plane[3] + EPS * 8) { inside = false; break; }
           if (inside) break;
         }
         if (!inside) continue;
         for (let side = 2; side <= 5; side++) {
           const plane = frustum.planes[side];
           let onPlane = true;
-          for (const index of face.i) {
-            const at = index * 3;
+          for (let k = 0; k < face.i.length; k++) {
+            const at = face.i[k] * 3;
             if (Math.abs(plane[0] * v[at] + plane[1] * v[at + 1] + plane[2] * v[at + 2] - plane[3]) > EPS * 8) { onPlane = false; break; }
           }
           if (onPlane) return true;
@@ -548,7 +636,7 @@
       return false;
     };
     let tested = 0, creases = 0, windowReveals = 0;
-    const faceAt = BL.compactGeometry.reader(island.geometry, ["headquartersWindowReveal", "windowIndex", "headquartersRamp", "headquartersBasementRamp"]), faceCount = island.geometry.faces.length;
+    const faceAt = BL.compactGeometry.reader(island.geometry, ["headquartersWindowReveal", "windowIndex", "headquartersRamp", "headquartersBasementRamp"]), faceCount = saved ? 0 : island.geometry.faces.length;
     for (let at = 0; at < faceCount; at++) {
       const face = faceAt(at);
       // A long ramp face can cross many floor samples. Keep busy slices short.
@@ -559,11 +647,11 @@
       if (face.headquartersWindowReveal) { windowReveals++; continue; }
       const windowOwner = face.windowIndex === undefined ? null : windowOwners.get(face.windowIndex);
       let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity, nearby = 0;
-      for (const index of face.i) { const i = index * 3; minX = Math.min(minX, v[i]); minY = Math.min(minY, v[i + 1]); minZ = Math.min(minZ, v[i + 2]); maxX = Math.max(maxX, v[i]); maxY = Math.max(maxY, v[i + 1]); maxZ = Math.max(maxZ, v[i + 2]); }
+      for (let n = 0; n < face.i.length; n++) { const i = face.i[n] * 3; minX = Math.min(minX, v[i]); minY = Math.min(minY, v[i + 1]); minZ = Math.min(minZ, v[i + 2]); maxX = Math.max(maxX, v[i]); maxY = Math.max(maxY, v[i + 1]); maxZ = Math.max(maxZ, v[i + 2]); }
       // Authored owners bypass spatial bounds, including cells with no nearby rooms.
       const cell = windowOwner ? allCandidates : candidatesFor(minX, minY, minZ, maxX, maxY, maxZ);
-      for (const j of cell.indices) {
-        const b = contexts[j].searchBounds;
+      for (let n = 0; n < cell.indices.length; n++) {
+        const j = cell.indices[n], b = contexts[j].searchBounds;
         if (windowOwner ? contexts[j] === windowOwner : minX <= b[3] && maxX >= b[0] && minY <= b[4] && maxY >= b[1] && minZ <= b[5] && maxZ >= b[2]) faceContexts[nearby++] = j;
       }
       if (!nearby) continue;
@@ -574,7 +662,7 @@
       if (normalLength < EPS) continue;
       nx /= normalLength; ny /= normalLength; nz /= normalLength;
       let cx = 0, cy = 0, cz = 0;
-      for (const index of face.i) { const i = index * 3; cx += v[i]; cy += v[i + 1]; cz += v[i + 2]; }
+      for (let n = 0; n < face.i.length; n++) { const i = face.i[n] * 3; cx += v[i]; cy += v[i + 1]; cz += v[i + 2]; }
       cx /= face.i.length; cy /= face.i.length; cz /= face.i.length;
       const windowCap = isReveal(face, cell, minX, minY, minZ, maxX, maxY, maxZ, cx, cy, cz);
       for (let j = 0; j < nearby; j++) {
@@ -582,18 +670,18 @@
         // A split keeps the face normal. Reject ceilings and non-wall ramp
         // faces before subdividing them and looking up the floor at every corner.
         if (windowCap || face.headquartersRamp || face.headquartersBasementRamp || ny < -0.5 || (context.kind === "ramp" && Math.abs(ny) > 0.2)) continue;
-        const points = face.i.map((i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]);
-        const polygons = context.kind === "ramp" ? rampWallFaces(context, points, nx, ny, nz) : [points];
-        if (!polygons.length) continue;
-        for (const polygon of polygons) {
-          if (context.kind === "ramp") splitFace(polygon, island.unit, (part) => {
+        const points = cornersOf(face);
+        if (context.kind !== "ramp") { appendInteriorSurface(context, points, nx, ny, nz); continue; }
+        const polygons = rampWallFaces(context, points, nx, ny, nz);
+        for (let n = 0; n < polygons.length; n++) {
+          splitFace(polygons[n], island.unit, (part) => {
+            part = listOf(part);
             for (let n = 0; n < part.length; n++) {
               const p = part[n], floor = floorAt(context, p[0], p[2]), gap = p[1] - floor;
-              if (gap >= -EPS && gap < island.unit * 0.2) part[n] = [p[0], floor, p[2]];
+              if (gap >= -EPS && gap < island.unit * 0.2) part[n] = cornerOf(p[0], floor, p[2]);
             }
             appendInteriorSurface(context, part, nx, ny, nz);
           }, SURFACE_PATCH);
-          else appendInteriorSurface(context, polygon, nx, ny, nz);
         }
       }
       for (let edge = 0; edge < face.i.length; edge++) {
@@ -641,8 +729,8 @@
       if (length < EPS) continue;
       nx /= length; ny /= length; nz /= length;
       let cx = 0, cy = 0, cz = 0, minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      for (const i of face.i) {
-        const x = v[i * 3], y = v[i * 3 + 1], z = v[i * 3 + 2];
+      for (let n = 0; n < face.i.length; n++) {
+        const i = face.i[n] * 3, x = v[i], y = v[i + 1], z = v[i + 2];
         cx += x; cy += y; cz += z;
         minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
       }
@@ -654,25 +742,29 @@
       // Outdoor panels use the vertex test alone, without the interior centre sample.
       const cell = candidatesFor(minX, minY, minZ, maxX, maxY, maxZ);
       if (isReveal(face, cell, minX, minY, minZ, maxX, maxY, maxZ)) continue;
-      const points = face.i.map((i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]);
+      const points = cornersOf(face);
       appendOutdoorFace(points, front ? nx : -nx, outwardY, front ? nz : -nz);
     }
     cells.clear();
+    if (saved) for (const { made } of saved.contexts) if (made) outdoorContextAt(...made);
     contexts.push(...outdoorContexts);
     floorVertices.clear(); floorGrids.clear();
     const finish = function* (context, budget) {
       const merged = [];
-      for (const group of context.groups.values()) {
+      for (const group of context.groups.made) {
         if (due(budget, 63)) yield* pause(budget);
-        group.spans.sort((a, b) => a.lo - b.lo);
+        const spans = [];
+        for (let n = group.last; n >= 0; n = context.stretchLinks.at(n * 2)) spans.push({ lo: context.stretches.at(n * 2), hi: context.stretches.at(n * 2 + 1), priority: context.stretchLinks.at(n * 2 + 1) });
+        spans.sort((a, b) => a.lo - b.lo);
         let lo = Infinity, hi = -Infinity, priority = 0;
         const emit = () => { if (hi - lo > EPS) merged.push({ group, lo, hi, priority }); };
-        for (const span of group.spans) {
+        for (const span of spans) {
           if (span.lo > hi + EPS * 4) { emit(); lo = span.lo; hi = span.hi; priority = span.priority; }
           else { hi = Math.max(hi, span.hi); priority = Math.max(priority, span.priority); }
         }
         emit();
       }
+      context.stretches = context.stretchLinks = null;
       merged.sort((a, b) => b.priority - a.priority || b.hi - b.lo - (a.hi - a.lo));
       // Cap windows at 32 to reserve most of the budget for the room itself.
       // The many clipped polygons around a flared mouth must not crowd out its floor and roof.
@@ -684,21 +776,22 @@
       }
       context.count = accepted;
       context.lines = new Float32Array(context.count * 6);
-      const faces = new Float32Array(context.surfaceFaces);
+      const faces = context.surfaceFaces.all(), sums = context.surfaceGroupSums.all();
       const coded = yield* codeSteps(faces, budget);
       context.surfaceCodes = coded.codes; context.surfaceValues = coded.values;
       context.surfaceCount = faces.length / 9;
-      context.surfaceGroups = new Uint16Array(context.surfaceGroups);
-      context.surfaceWallGroups = new Uint8Array(context.surfaceWallGroups);
-      context.surfaceColumns = new Uint16Array(context.surfaceColumns);
+      context.surfaceFaces = context.surfaceGroupSums = null;
+      context.surfaceGroups = context.surfaceGroups.all();
+      context.surfaceWallGroups = context.surfaceWallGroups.all();
+      context.surfaceColumns = context.surfaceColumns.all();
       context.surfaceColumnTargets = new Float32Array(context.surfaceColumnMap.size);
-      context.surfaceSamples = new Float32Array(context.surfaceSamples);
-      context.surfaceGroupCount = context.surfaceGroupSums.length / 4;
+      context.surfaceSamples = context.surfaceSamples.all();
+      context.surfaceGroupCount = sums.length / 4;
       context.surfaceCenters = new Float32Array(context.surfaceGroupCount * 3);
       context.surfaceStations = new Float32Array(context.surfaceGroupCount);
       for (let group = 0; group < context.surfaceGroupCount; group++) {
-        const source = group * 4, target = group * 3, count = context.surfaceGroupSums[source + 3];
-        context.surfaceCenters[target] = context.surfaceGroupSums[source] / count; context.surfaceCenters[target + 1] = context.surfaceGroupSums[source + 1] / count; context.surfaceCenters[target + 2] = context.surfaceGroupSums[source + 2] / count;
+        const source = group * 4, target = group * 3, count = sums[source + 3];
+        context.surfaceCenters[target] = sums[source] / count; context.surfaceCenters[target + 1] = sums[source + 1] / count; context.surfaceCenters[target + 2] = sums[source + 2] / count;
         const x = context.surfaceCenters[target], z = context.surfaceCenters[target + 2], owner = context.source, wall = context.walls[context.surfaceWallGroups[group]];
         if (context.kind === "ramp") { rampAt(owner, x, z, probe); context.surfaceStations[group] = probe.station; }
         else if (context.kind === "common") context.surfaceStations[group] = ((Math.atan2(z - owner.z, x - owner.x) + Math.PI) % (Math.PI * 2)) * owner.radius;
@@ -753,9 +846,8 @@
           STATION_ORDERS.set(wall.surfaceOrder, new Uint16Array(order).sort((a, b) => stations[a] - stations[b] || a - b));
         }
       }
-      context.surfaceFaces = context.surfaceGroupSums = null;
-      context.surfaceGroupMap.clear(); context.surfaceGroupMap = null;
-      context.surfaceColumnMap.clear(); context.surfaceColumnMap = null;
+      context.surfaceGroupMap = null;
+      context.surfaceColumnMap = null;
       context.wallMap.clear(); context.wallMap = null;
       for (let i = 0; i < context.count; i++) {
         const line = merged[i], g = line.group;
@@ -773,12 +865,54 @@
       return context.count;
     };
     let total = 0;
-    for (const context of contexts) {
+    if (saved) {
+      if (saved.contexts.length !== contexts.length) throw new Error("Saved walls of another island");
+      contexts.forEach((context, n) => wear(context, saved.contexts[n]));
+      ({ total, tested, creases, windowReveals } = saved);
+    } else for (const context of contexts) {
       yield* pause(slice);
       total += yield* finish(context, slice);
     }
     outdoorMap.clear(); windowOwners.clear();
     return { contexts, total, tested, creases, windowReveals, surfaceContexts: outdoorContexts.filter((context) => context.kind === "surface").length, frontageContexts: outdoorContexts.filter((context) => context.kind === "front").length, rampAt, probe, splitFace, appendOutdoor, finish };
+  };
+  // What a finished build keeps of each section beside what its setup makes again: its numbers, and its walls with their
+  // samples' order by station. `wear` gives them to a section set up afresh.
+  const pack = ({ contexts, total, tested, creases, windowReveals }) => ({ total, tested, creases, windowReveals, contexts: contexts.map(({ made = null, contains, source, windows, walls, ...lists }) =>
+    ({ made, lists, walls: walls.map(wall => ({ ...wall, stations: STATION_ORDERS.get(wall.surfaceOrder) || null })) })) });
+  const wear = (context, { lists, walls }) => {
+    Object.assign(context, lists);
+    walls.forEach(({ stations, ...wall }, n) => {
+      context.walls[n] = Object.assign(context.walls[n] || {}, wall);
+      if (stations) STATION_ORDERS.set(wall.surfaceOrder, stations);
+    });
+  };
+  // A saved record is used only if its lists agree with each other: every number that places another is in range.
+  const sound = (saved) => Number.isInteger(saved?.total) && Array.isArray(saved.contexts) && saved.contexts.every(({ made, lists: l, walls }) => {
+    const groups = l?.surfaceGroupCount, whole = (list, length, below) => ArrayBuffer.isView(list) && list.length === length && (below === undefined || list.every(n => n < below));
+    return (made === null || Array.isArray(made) && made.length === 5 && made.every(Number.isInteger)) && Number.isInteger(groups)
+      && l.lines instanceof Float32Array && l.lines.length === l.count * 6 && l.surfaceValues instanceof Float32Array && whole(l.surfaceCodes, l.surfaceCount * 9, l.surfaceValues.length)
+      && whole(l.surfaceGroups, l.surfaceCount, groups) && whole(l.surfaceWallGroups, groups, walls.length) && whole(l.surfaceSamples, groups * 3) && whole(l.surfaceCenters, groups * 3) && whole(l.surfaceStations, groups)
+      && (l.surfaceGroupBounds === null || whole(l.surfaceGroupBounds, groups * 6)) && l.surfaceColumnTargets instanceof Float32Array && l.surfaceColumns.every(n => n < l.surfaceColumnTargets.length)
+      && whole(l.bounds, 6) && whole(l.searchBounds, 6) && walls.every(({ bounds, surfaceTree: tree, surfaceOrder: order, stations }) => {
+        const nodes = tree?.spans.length / 4;
+        return whole(bounds, 6) && Number.isInteger(nodes) && whole(tree.boxes, nodes * 6) && whole(order, order?.length, groups) && (stations === null || whole(stations, order.length, groups))
+          && tree.spans.every((at, n) => at <= (n % 4 < 2 ? order.length : nodes - 1));
+      });
+  });
+  // The build of this page that waits to be saved (terrain-cache.js), once; kept only where `onBuilt` answers that it will be.
+  let unsaved = null;
+  const takeUnsaved = () => { const built = unsaved; unsaved = null; return built && pack(built); };
+  const buildFor = function* (island, slice) {
+    const built = yield* buildSteps(island, slice);
+    BUILDS.set(island, built);
+    if (BL.rockGuides.onBuilt?.()) unsaved = built;
+    return built;
+  };
+  // Walls saved by an earlier page or visit, for an island just restored.
+  const adopt = (island, saved) => {
+    if (!sound(saved)) throw new Error("Invalid saved walls");
+    BUILDS.set(island, drain(buildSteps(island, null, saved)));
   };
   const arm = (context, island) => {
     const count = context.surfaceGroupCount;
@@ -802,8 +936,7 @@
   const drain = (steps) => { let step; do { step = steps.next(); } while (!step.done); return step.value; };
   // A generator so the hub can build its cue in slices after its first paint (`createSteps`); `create` drains it.
   const createSteps = function* ({ island, sealed = [] }, slice = null) {
-    let built = BUILDS.get(island);
-    if (!built) BUILDS.set(island, built = yield* buildSteps(island, slice));
+    const built = BUILDS.get(island) || (yield* buildFor(island, slice));
     yield* pause(slice);
     const { rampAt, probe, splitFace, appendOutdoor, finish } = built;
     const contexts = [];
@@ -816,7 +949,7 @@
     yield* pause(slice);
     for (const descriptor of caves.contexts) {
       const context = { kind: descriptor.kind, index: descriptor.index, basement: false, source: descriptor.source, floor: descriptor.floor, ceiling: descriptor.ceiling, height: descriptor.ceiling - descriptor.floor,
-        windows: [], groups: new Map(), surfaceFaces: [], surfaceGroupMap: new Map(), surfaceGroups: [], surfaceGroupSums: [], surfaceColumns: [], surfaceColumnMap: new Map(), surfaceWallGroups: [], surfaceSamples: [], walls: [], wallMap: new Map(),
+        windows: [], groups: NO_CREASES, ...surfaceLists(), surfaceGroupMap: null, surfaceColumnMap: numbering(), walls: [], wallMap: new Map(),
         lines: null, count: 0, bounds: new Float32Array(descriptor.bounds), searchBounds: new Float64Array(descriptor.bounds), contains: descriptor.contains };
       for (const face of descriptor.faces) {
         if (due(slice, 63)) yield* pause(slice);
@@ -1151,7 +1284,7 @@
   const create = (options) => drain(createSteps(options));
   // The shared wall build alone, ahead of `create`: a released hub's return builds it in slices behind the fade.
   const prepareSteps = function* (island, slice) {
-    if (!BUILDS.has(island)) BUILDS.set(island, yield* buildSteps(island, slice));
+    if (!BUILDS.has(island)) yield* buildFor(island, slice);
   };
-  BL.rockGuides = { create, createSteps, prepareSteps, codeSurface: (faces) => drain(codeSteps(faces)), built: (island) => BUILDS.has(island) };
+  BL.rockGuides = { create, createSteps, prepareSteps, codeSurface: (faces) => drain(codeSteps(faces)), built: (island) => BUILDS.has(island), takeUnsaved, adopt, onBuilt: null };
 })();

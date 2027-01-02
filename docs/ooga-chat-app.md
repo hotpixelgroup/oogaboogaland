@@ -67,7 +67,7 @@ Shared with the island, one copy each:
 | `src/js/voice-handoff.js` | The voice switch prompt's card, the island's and Ooga Chat's alike (Voice on another device, below): Switch here inside its click, Not now, and no focus taken by itself |
 | `src/js/chat-policy.js`, `src/js/reaction-policy.js`, `src/js/commons-log.js` | The Commons for an eligible contributor (#670): the island's chat rules, the raised hand in each tone, and the conversation's log and composer, run over the app's own `/api/chat/commons` socket (`ooga-chat-http.js` `commons`). Their look is placed by `ooga-chat.css` |
 | `src/js/qr.js`, `src/js/banana-icon.js`, `src/js/jumbotron-font.js`, `src/js/factory-kiosk-core.js`, `src/js/factory-kiosk.js`, `src/js/donation-popup.js` | Feed the Oogas: the island's donation dialog and its kiosk screen, with the QR codes, the banana and the 5x7 letters they draw. The app opens it from its menu's Feed the Oogas while the feed is live (the fixture entry's demo aside), real over its own `/donations` relay, with `ooga-chat-donor.js` as its `game`; its frame is placed by `ooga-chat.css` |
-| `src/js/native-icons.js` | Shared menu and roster icons, including the cloud for people in a call and the mode icons for Browse chats and Start a chat. The Offbeat mark also supplies the app icons and favicons. |
+| `src/js/native-icons.js` | Shared menu and roster icons, including the Offbeat waveform for people in a call and the mode icons for Browse chats and Start a chat. The Offbeat mark also supplies the app icons and favicons. |
 
 A module the app may load is either `src/ooga-chat/ooga-chat-*.js` or named in `SHARED` in `scripts/ooga-chat.mjs`;
 the build fails on anything else, so a renderer, scene, socket or game cannot reach the app by accident. A shared
@@ -147,7 +147,7 @@ opens just above the smiley in the sidebar. A choice replaces the selection or i
 The message stays in the draft until sent.
 The central panel keeps the voice controls and Reactions together. Its bar holds the room's title and count, so the
 docked Room chat shows neither again, and the way to the island beside Share. Signed in, the menu holds only the
-account name, Sign out and any install offer, since the left column and the bar already hold its other rows.
+account name, Sign out, the optional My Ooga+ link and any install offer, since the left column and the bar already hold its other rows.
 Full-screen island view hides both sides until exit. Signed out, the two columns show the island and sign-in options.
 
 **Single column.** The same three filters sit in a row under search. A filter stays selected when the layout changes.
@@ -167,7 +167,7 @@ the menu button. The menu is the island's (`.game-menu-*`, taken by `ISLAND_RULE
 Feed the Oogas (the donation dialog, greyed out with "Not open right now" while the feed is off), Messages or
 The Commons, Microphone (the shared picker in voice or while listening in a hosted chat), Sound (one level for everyone's voices,
 `ooga-chat-media.js` `setEveryone`, kept per account as `<preferenceKey><owner>.all`), Open the island
-(the bootstrap's `island`, else `https://oogabooga.land`, in a new tab), Install Ooga Chat
+(the bootstrap's `island`, else `https://oogabooga.land`, in a new tab), My Ooga+ when offered, Install Ooga Chat
 (an install prompt where available, or instructions for Safari on iOS) and the account at its foot (Sign out,
 or Sign in, which focuses the first available provider). It
 closes on its ×, Escape or a press outside.
@@ -199,6 +199,13 @@ joining. If the stream is paused, reconnecting or full, it says that voice is st
 Video starts only on **Watch gameplay**. On narrow screens the rows put the mode below the counts to leave
 room for the title. When the list is empty, the island illustration replaces the search field and phone filters.
 
+Hosts can start gameplay from a Voice Only room with **Go live**. **Open island** keeps the call here
+while the island tab handles camera setup. **Stop stream** returns everyone to the same voice room.
+The [voice link choice](ooga-chat-hosts.md) defaults to inviting linked players. **Links** lets a live
+host pause or resume individual links or all of them. The invitation appears on the device in island
+voice. The app directory and The Commons stay in place. Players can always choose a room manually,
+subject to normal capacity and moderation.
+
 Search matches titles and host names on this device, ignoring case. It clears on sign-out or a change of
 account and saves and sends nothing. Refreshes keep keyboard focus on the same chat when it remains listed.
 If a refresh fails, the last list stays with a warning and **Try again**. Desktop filters show nonzero totals.
@@ -207,6 +214,13 @@ when it falls outside the results. If nothing matches, **Show all chats** clears
 Changing the window width keeps both.
 
 ## The bootstrap contract (v1)
+
+The optional top-level `oogaPlus: true` advertises only a link. It requires the
+island’s enabled account view, a matching chat bridge, GitHub sign-in and a validated
+island origin. For a GitHub session the menu can open `/?oogaPlus=1` there in a new
+tab. The island checks its own account. The link and bootstrap carry no private membership data.
+The separate public profile read can show an opted-in [membership month](ooga-plus.md#what-visitors-see).
+It carries no private dates. The shared dialog refreshes the line while open.
 
 The page asks `GET /api/bootstrap` on its own origin, with credentials, no cache and an 8 s limit. The backend owns
 this address (#662, #663); the path is a proposal for the owner to confirm.
@@ -387,9 +401,14 @@ stays on its tile. The list has one tab stop; arrow keys, Home and End move thro
 row of the grid. Smaller circles in a panel under 400px wide (the island's drawer, a phone). A status line under the
 zones says when the list is not simply live, or is empty.
 
+**Open mic.** The host can enable it when starting either kind of chat. In a running chat, the switch
+at the top of **Room settings** or **Requests to speak** takes effect immediately. Switching it on
+approves pending and future requests to speak. Listeners still decide whether to speak.
+
 **Poop throws.** The [room rules](ooga-chat-hosts.md#poop-throws) apply to the stage and Room chat.
 When throws are enabled, select another host, co-host or speaker for **Lob poop** and **View profile**.
-The menu shows your cooldown and their meter. Hosts can change the threshold during a chat.
+The menu shows your cooldown and their meter. Hosts can adjust the cooldown, hit threshold, time per hit,
+mute duration and recovery under **Room settings**. Changes take effect on **Apply lob rules**.
 
 **View profile.** The badge beside a participant's name shows their current room role (Host, Co-host, Speaker
 or Listener). It follows the live roster while the profile is open and disappears when either person leaves.

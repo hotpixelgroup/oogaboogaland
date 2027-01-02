@@ -838,8 +838,7 @@
       else if (action === "item") useItem();
       else if (action === "mute") toggleMute();
       else if (action === "reset") {
-        game.resetAll();
-        location.reload();
+        BL.game.requestReset(game, hud);
       }
     });
     for (const cave of contributors.activeRoster) hud.setRosterRow(cave.name, contributors.stateFor(cave), contributors.ageLabel(cave));
@@ -944,6 +943,7 @@
   const raceScene = BL.deferred.scene("race", {
     id: "race", padContext: "race", renderOpts: null, root: null, camera: null, input: null, debug: null, agent: null, agentControls: null,
     enter, update, overlay, onDonation, onKey, leave, stats, liveGeometry,
+    get paused() { return phase === "paused"; },
     get inMotion() {
       return phase === "countdown" || phase === "racing" || fx.inMotion;
     }

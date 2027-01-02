@@ -78,9 +78,9 @@
         if (e.type==="keyup" || e.repeat) { e.stopImmediatePropagation(); e.preventDefault(); return; }
       }
       if (e.type==="keyup") keys.delete(e.code);
-      if (!dialog.open || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!dialog.open || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("select") === device) return;
       if (e.key==="Escape") { if (e.type==="keydown") leave(); }
-      else if (e.key==="Tab" || e.key==="Enter" || e.target.tagName==="SELECT" && e.key.startsWith("Arrow")) return;
+      else if (e.key==="Tab" || e.key==="Enter") return;
       else if (e.type==="keydown") keys.add(e.code);
       e.stopImmediatePropagation(); e.preventDefault();
     };
@@ -123,11 +123,13 @@
       lastPad=BL.gamepad.state.physical;
       dialog.showModal(); dialog.focus(); layout(); window.addEventListener("resize",layout);
       window.addEventListener("blur",clear);
+      document.addEventListener("visibilitychange",clear);
     };
     const hide = () => {
       if (!dialog.open) return;
       clear(); dialog.close(); picture.width=picture.height=1;
       window.removeEventListener("resize",layout); window.removeEventListener("blur",clear);
+      document.removeEventListener("visibilitychange",clear);
     };
     const draw = (frame,source) => {
       if (picture.width!==source.width || picture.height!==source.height) {
@@ -137,11 +139,11 @@
       ctx.drawImage(frame,0,0,picture.width,picture.height);
     };
     const status = (r,issue) => {
-      const n=Math.round(r), warn=!!issue || r>=45;
-      if (n===oldRange && issue===oldIssue && warn===info.classList.contains("bc-warn")) return;
+      const n=Math.round(r);
+      if (n===oldRange && issue===oldIssue) return;
       oldRange=n; oldIssue=issue;
-      info.textContent=issue || n+" / 55 m"+(r>=45?" · Range limit":"");
-      info.classList.toggle("bc-warn",warn);
+      info.textContent=issue || n+" m from you";
+      info.classList.toggle("bc-warn",!!issue);
     };
     return { show,hide,draw,status,read,axes,dispose() {
       hide(); dialog.remove(); window.removeEventListener("keydown",key,true); window.removeEventListener("keyup",key,true);

@@ -116,6 +116,11 @@
   // Tall: FIT_TALL of the width, TOP_GAP m below the header, keeping ROW_PX under it for the strip's row (ROW2_PX more
   // with two players, whose second line stands under the first).
   const FIT_WIDE = 0.94, FIT_TALL = 0.98, TOP_GAP = 0.15, SIDE_PX = 124, ROW_PX = 84, ROW2_PX = 44, HUD_GAP = 12;
+  // On touch the thumb controls stand under the strip: THUMB_PX is how far up from the foot the stick reaches. Where that
+  // would shrink a tall screen, its two panels would meet (under NARROW_W), or a wide one is under TIGHT_H high, the layout goes tight (`data-raid-tight` on the page):
+  // each stat on one line (TIGHT_ROW_PX) and the controls lower (TIGHT_THUMB_PX), and only then does the screen give way.
+  // Beside a wide screen Jump! stands over Fire (`data-raid-stack`) where the margin, less a notch, is under STACK_PX, too narrow for both.
+  const THUMB_PX = 188, TIGHT_THUMB_PX = 128, TIGHT_ROW_PX = 66, TIGHT_H = 440, STACK_PX = 220, NARROW_W = 341;
   const FRAME_Z = 3, SLAB = 80, RIM = 0.12;
   // How far the move stick leans before it runs or aims: under sin 22.5 degrees, so a diagonal sets both.
   const STICK = 0.38;
@@ -592,6 +597,10 @@
 
   // The scene's members, registered with its deferred shell (scene-deferred.js) at the foot of the file, with the rest.
   const definition = {
+    get arcadeShow() { return !introShown && campaign?.state.phase === CPHASE.PLAY ? "raid" : null; },
+    arcadeEnd() { go(home); },
+    get arcadeEndNote() { return players === 2 ? "This ends the raid for both players on this device." : null; },
+    get arcadeScore() { return runScore(); },
     id: "raid", renderOpts: RENDER_OPTS, root: null, camera: null, input: null, debug: null, agent: null, agentControls: null,
     // The gate (`refusalFor` below), which the arcade's back door asks too, so both doors keep one rule and one wording.
     refusalFor: (account) => refusalFor(account),
@@ -1286,6 +1295,10 @@
     raidHud.setWeapon(WEAPON_NAMES[s.pWeapon[0]], s.pRapid[0]);
     if (players === 2) raidHud.setTwo(livesOf(1), s.pScore[1], WEAPON_LINES[s.pRapid[1] ? 1 : 0][s.pWeapon[1]]);
     bossBar();
+    const order = bossSlot >= 0 ? "Focus fire on the boss" :
+      rooms ? s.roomPhase === ROOM_PHASE.OPEN ? "Push through the gate" : s.roomPhase === ROOM_PHASE.ADVANCE ? "Moving up" : "Break the targets" :
+      sim.stage.kind === "climb" ? "Climb to the top" : "Push right to the boss";
+    raidHud.route(stageNumber(campaign.state.stageIndex), STAGES.length, sim.stage.name, order, rooms ? s.room + 1 : 0);
   };
   // The boss bar: the first boss standing (`isBoss`, short of its destroyed routine, with hit points left), its hit
   // points left of those it started with, the most seen in its slot since that boss appeared there (so a second boss
@@ -1357,8 +1370,7 @@
     if (i > furthestCleared) furthestCleared = i;
   };
   // The campaign's phase moved: the stage card through a transition or the ending (the next stage's art built under
-  // it), game over waits for a press, the run's end is settled and shows its card. The calls go in the notice, kept on
-  // one line in the raid.
+  // it), game over waits for a press, the run's end is settled and shows its card.
   const onCampaign = (phase) => {
     const press = padsOn > 0 ? "A" : COARSE ? "Fire" : "Enter";
     if (phase === CPHASE.TRANSITION) {
@@ -1373,7 +1385,7 @@
       overFor = 0;
       raidHud.card(null);
       const left = sim.state.continues;
-      raidHud.notice(runBits & raidSim.CHEAT.CONTINUES ? `Game over · ${press} continues` : left > 0 ? `Game over · ${press} continues · ${left} left` : `Game over · ${press} ends the run`, 0);
+      raidHud.notice(runBits & raidSim.CHEAT.CONTINUES ? `Press ${press} to continue` : left > 0 ? `Press ${press} to continue · ${left} left` : `Press ${press} for results`, 0, true);
     } else if (phase === CPHASE.END) {
       settle();
       showResults();
@@ -1688,11 +1700,16 @@
     viewW = Math.max(1, canvas.clientWidth);
     viewH = Math.max(1, canvas.clientHeight);
     headerPx = header ? Math.min(viewH * 0.5, Math.max(0, header.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top)) : 0;
-    const free = viewH - headerPx, row = ROW_PX + (players === 2 ? ROW2_PX : 0);
+    const free = viewH - headerPx, row2 = players === 2 ? ROW2_PX : 0;
+    const page = getComputedStyle(document.documentElement), inset = (side) => COARSE ? parseFloat(page.getPropertyValue(side)) || 0 : 0;
+    const safe = inset("--safe-bottom");
+    const across = FIT_TALL * viewW / SCREEN_X, down = (foot) => (free - row2 - BOSS_PX - foot) / SCREEN_Y;
+    const cramped = COARSE && (viewW < NARROW_W || down(ROW_PX + THUMB_PX + safe) < across);
+    const foot = cramped ? TIGHT_ROW_PX + TIGHT_THUMB_PX + safe : ROW_PX;
     // CSS pixels a metre in each layout; either keeps BOSS_PX clear over the screen for the boss bar, and wide keeps
     // the frame's bottom rim and BOSS_GAP under it in the view.
-    const wide = Math.max(1e-3, Math.min(FIT_WIDE * free / SCREEN_Y, (free - BOSS_PX - 2 * BOSS_GAP) / (SCREEN_Y + RIM), (viewW - 2 * SIDE_PX) / SCREEN_X));
-    const tall = Math.max(1e-3, Math.min(FIT_TALL * viewW / SCREEN_X, (free - row - BOSS_PX) / SCREEN_Y));
+    const wide = Math.max(1e-3, Math.min(FIT_WIDE * free / SCREEN_Y, (free - BOSS_PX - 2 * BOSS_GAP) / (SCREEN_Y + RIM), (viewW - 2 * SIDE_PX) / (SCREEN_X + 2 * RIM)));
+    const tall = Math.max(1e-3, Math.min(across, down(foot)));
     const isWide = wide >= tall, scale = isWide ? wide : tall, k = 1 / scale;   // k: metres a CSS pixel
     // The screen's top edge in CSS pixels: centred in the height under the header when wide, high under it when tall,
     // and never closer to the header than the boss bar needs.
@@ -1703,8 +1720,13 @@
     // from each side of the view, which the stylesheet sets them off); tall, in a row under it, above the touch controls.
     hudY = isWide ? top - RIM * scale : top + SCREEN_Y * scale + HUD_GAP;
     raidHud.el.raid.dataset.raidFit = isWide ? "wide" : "tall";
+    if (COARSE && (isWide ? viewH < TIGHT_H : cramped)) document.body.dataset.raidTight = "true";
+    else delete document.body.dataset.raidTight;
+    const edge = viewW / 2 - (SCREEN_X / 2 + RIM) * scale;
+    if (COARSE && isWide && edge - inset("--safe-right") < STACK_PX) document.body.dataset.raidStack = "true";
+    else delete document.body.dataset.raidStack;
     raidHud.el.raid.style.setProperty("--raid-hud-top", `${Math.round(hudY)}px`);
-    raidHud.el.raid.style.setProperty("--raid-screen-edge", `${Math.round(viewW / 2 - (SCREEN_X / 2 + RIM) * scale)}px`);
+    raidHud.el.raid.style.setProperty("--raid-screen-edge", `${Math.round(edge)}px`);
     raidHud.el.raid.style.setProperty("--raid-card-top", `${Math.round(viewH / 2 - (SCREEN_Y * (1 - CARD_AT) - targetY) * scale)}px`);
     raidHud.el.raid.style.setProperty("--raid-boss-top", `${Math.round(top - BOSS_PX + BOSS_GAP / 2)}px`);
     // The calls (stage clear, way open, game over) hang just inside the screen's top edge in either layout, on the play
@@ -2705,6 +2727,8 @@
     stickEl.style.removeProperty("visibility");
     stickEl = null;
     delete raidHud.el.raid.dataset.raidFit;
+    delete document.body.dataset.raidTight;
+    delete document.body.dataset.raidStack;
     raidHud.el.raid.style.removeProperty("--raid-hud-top");
     raidHud.el.raid.style.removeProperty("--raid-card-top");
     raidHud.el.raid.style.removeProperty("--raid-boss-top");

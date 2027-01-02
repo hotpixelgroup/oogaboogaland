@@ -41,9 +41,13 @@
   // review fixture can stand in for it.
   const island = {
     chats: async () => { const r = await ask(PATH); return { chats: r.ok && Array.isArray(r.data?.chats) ? r.data.chats : null }; },
+    playerChat: async (boot, player) => {
+      const r = await ask(PATH + "/player", { method: "POST", body: JSON.stringify({ player }) });
+      return r.ok ? r.data : r.data?.error || {};
+    },
     // A chat's preview, or the refusal (`ended` once it is gone), `{}` unanswered.
     chatPreview: async (boot, id) => { const r = await ask(`${PATH}/${encodeURIComponent(id)}`); return r.ok ? r.data || {} : r.data?.error || {}; },
-    startChat: async (boot, body) => { const r = await ask(PATH, { method: "POST", body: JSON.stringify(body) }); return r.ok && r.data?.chat?.id ? { chat: r.data.chat } : r.data?.error || {}; },
+    startChat: async (boot, body) => { const r = await ask(PATH, { method: "POST", body: JSON.stringify(body) }); return r.ok && r.data?.chat?.id ? { chat: r.data.chat } : r.ok && r.data?.allowance ? { allowance: r.data.allowance } : r.data?.error || {}; },
     media: (boot, chat) => ({ async call(op, body) {
       const r = await ask(`${PATH}/${chat}/media/${op}`, { method: "POST", body: JSON.stringify(body) }, MEDIA_TIMEOUT_MS);
       if (r.ok && r.data && typeof r.data === "object") return r.data;
@@ -54,7 +58,15 @@
     // audience.js `SILENT_MS`) and once more as the page is shown again, backed off on a drop, and never opened again
     // once removed (4403) or ended (4404).
     audience: (boot, { message, status: told }, chat) => {
-      let socket = null, tries = 0, timer = 0, ping = 0, requests = 0, closed = false;
+      let socket = null, tries = 0, timer = 0, ping = 0, nextPing = 0, requests = 0, closed = false;
+      // A hidden drone's render clock can outlive a throttled page timer. Both
+      // use the same deadline so a working interval never doubles the pings.
+      const pingDue = () => {
+        const now = performance.now();
+        if (socket?.readyState !== 1 || document.hidden && now < nextPing) return;
+        nextPing = now + PING_MS;
+        socket.send("ping");
+      };
       const send = (data) => !!socket && socket.readyState === 1 && (socket.send(JSON.stringify(data)), true);
       const later = (ms) => { clearTimeout(timer); timer = setTimeout(() => { timer = 0; open(); }, ms); };
       const open = () => {
@@ -65,7 +77,8 @@
           if (own !== socket) return;
           send({ type: "join", protocol: 2 });
           clearInterval(ping);
-          ping = setInterval(() => { if (own.readyState === 1) own.send("ping"); }, PING_MS);
+          nextPing = performance.now() + PING_MS;
+          ping = setInterval(pingDue, PING_MS);
         });
         own.addEventListener("message", (event) => {
           if (own !== socket || typeof event.data !== "string" || event.data === "pong" || event.data.length > FRAME_MAX) return;
@@ -91,6 +104,7 @@
       const shown = () => { if (!document.hidden && socket && socket.readyState === 1) socket.send("ping"); };
       document.addEventListener("visibilitychange", shown);
       return {
+        pingDue,
         zone() { if (!socket && !timer) open(); },
         resync: (zone) => send({ type: "resync", zone }),
         request: (type, fields) => send({ type, requestId: ++requests, ...fields }) ? requests : 0,
@@ -138,6 +152,7 @@
   };
   const list = () => transport() ? transport().chats(boot()) : Promise.resolve({ chats: null });
   const start = (body) => transport() ? transport().startChat(boot(), body) : Promise.resolve({});
+  const playerChat = (player) => transport() ? transport().playerChat(boot(), player) : Promise.resolve({});
   const preview = (id) => transport() ? transport().chatPreview(boot(), id) : Promise.resolve({});
   const request = (type, fields = {}) => room && feed ? feed.request(type, fields) : 0;
   const setStatus = (next) => {
@@ -153,7 +168,7 @@
     // The chat's own word (its host, co-hosts and open stage): on the snapshot, and again whenever it changes.
     if (msg.chat && typeof msg.chat === "object") {
       chat.chat = msg.chat;
-      if (msg.chat.zone === "none") chat.zone = "none";
+      if (msg.chat.zone === "none" || msg.chat.zone === "live") chat.zone = msg.chat.zone;
     }
     if (msg.type === "snapshot") { chat.connection = msg.connection; chat.throwState = msg.throws; }
     if (msg.type === "throws") { m.heard(msg); for (const fn of heard) fn(msg); return; }
@@ -187,12 +202,12 @@
     }
   };
   // A chat chosen from the list (`entry`: its id, title and zone). The island's voice pauses first, remembered.
-  const open = (entry) => {
+  const open = (entry, studio = false) => {
     if (!available() || fixture && !fake || room?.id === entry.id) return;
     if (room) leave();
     const m = controller();
     if (voice.stats.enabled || voice.stats.joining || voice.stats.returning) { resumeVoice = true; voice.stop(); }
-    const chat = room = { id: entry.id, title: entry.title, zone: entry.zone, you: null, textReady: false, textIds: [] };
+    const chat = room = { id: entry.id, title: entry.title, zone: entry.zone, studio, linkSpeakers: entry.linkSpeakers, listener: entry.listener === true, you: null, textReady: false, textIds: [] };
     roster.expect(BL.chatHosts.rosterZone(entry.zone));
     listed++;
     m.identify(identity()?.participant || null);
@@ -212,11 +227,13 @@
   // room hears the call is over and the island's voice comes back for a visitor who was in it.
   function leave(kind = null) {
     if (!room) return;
+    const studio = room.studio;
     room = null;
     const was = feed;
     feed = null;
     was?.dispose();
     media?.stop();
+    if (studio) media.holdPlayback(false);
     roster.expect(null);
     listed++;
     status = "off";
@@ -282,7 +299,7 @@
     });
   };
   subs.add(arrive);
-  // Only an explicit listener handoff has an opener. Ordinary room links never open OBL.
+  // Only an explicit listener handoff or host camera setup has an opener.
   const chatOrigin = location.origin === "https://oogabooga.land" ? "https://ooga.chat"
     : location.origin === "https://oogaboogaland-staging.wickedsmartbitcoin.workers.dev" ? "https://ooga-chat-staging.wickedsmartbitcoin.workers.dev" : null;
   // A sheet belongs to a scene. Opening it during script load loses it when the scene takes over.
@@ -303,8 +320,9 @@
   // deferred.js loads after this file: the fixture is fetched once the page's scripts have all run.
   if (fixture) addEventListener("DOMContentLoaded", () => fixtureAdapter().catch(() => {}), { once: true });
   BL.chatCall = {
-    open, leave, request, list, start, preview, identity, available, fixture, playable, get ready() { return ready; },
+    open, leave, request, list, start, preview, playerChat, identity, available, fixture, playable, get ready() { return ready; },
     gameplay: (id) => transport().media(boot(), id),
+    hiddenTick() { feed?.pingDue?.(); },
     hear(fn) { heard.add(fn); return () => heard.delete(fn); },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     get media() { return controller(); },

@@ -20,14 +20,18 @@
 // tabs, 4400 an unreadable frame. The Room relays the same roster to the island's panel in its own shape (room-audience.js).
 
 import { multiplayerRuntime } from "./multiplayer-runtime.js";
+import { rpcValue, splitIsland } from "./socket-home.js";
+import { occupiedRooms, worldNames } from "./world-homes.js";
+import { rosterReply } from "./room-roster.js";
 import { createGameplay } from "./chat-gameplay.js";
 import { DurableObject } from "cloudflare:workers";
 import { appRow, createAudience, DEFAULT_LIMITS, FANOUT_DEFAULT, ID, isZone, ZONES, zoneReactHz } from "./audience-model.js";
 import { decideCapability } from "./chat-capability.js";
+import { activateMedia, finishMedia, gameplayView, releaseMedia, stillEligible } from "./ooga-plus-voice.js";
 import { contributorForEnv } from "./contributor-access.js";
 import { oogatron, readContributorSnapshot } from "./contributor-policy.js";
 import { bridgeFeatures } from "./chat-bridge-protocol.js";
-import { flooding, floodList } from "./protocol.js";
+import { flooding, floodList, chatMembersRoom } from "./protocol.js";
 import { COPY_REVISION, freeCopySeat, SEAT_REVISION } from "./cloud-seats.js";
 import "../../src/js/equipment-wardrobe.js";
 import "../../src/js/chat-policy.js";
@@ -37,7 +41,7 @@ import { createThrows } from "./chat-throws.js";
 import { CLEANUP_BACKLOG_MAX, createMediaBroker, MEDIA_BODY_MAX } from "./audience-media.js";
 import { inspectReporter } from "./inspect-report.js";
 import { createRoles, HOST_HOLD_MS, STAGE_HOLD_MS } from "./chat-roles.js";
-import { PEOPLE_MAX } from "./room-chat-members.js";
+import { PEOPLE_MAX, STREAM_OVERRIDES_MAX } from "./room-chat-members.js";
 // The one directory of live chats (chat-directory.js), named here so neither file imports the other.
 export const DIRECTORY_NAME = "chats";
 const NO_STANDING = Object.freeze({ rank: "", request: "", askedAt: 0, rankSince: 0 });
@@ -54,6 +58,7 @@ export const CHAT_TITLE_MAX = 60;
 export const ISLAND_RETRY_MS = 30 * 1000;
 // A chat as the island's Online Oogas shows it (`reportMembers`): its title and counts, reports at least MEMBERS_GAP_MS apart.
 export const MEMBERS_GAP_MS = 2000;
+const MEMBERS_RETRY_MS = 5000;
 // A chat speaker's, host's or co-host's drop shorter than this shows nobody anything; longer, their tile shows them
 // reconnecting, in place, while their place is held (audience-model.js, quiet hold).
 export const QUIET_MS = 5 * 1000;
@@ -71,7 +76,7 @@ export const isChatLand = (mode) => CHAT_LANDS.includes(mode);
 export const restoredMode = (mode) => mode === "live" ? "live" : "none";
 export const rosterZone = () => "main";
 const CHAT_CLOUD_SPEAKERS = false;
-export const CHAT_OPS = new Set(["ask", "cancel", "invite", "answer", "decline", "mute", "demote", "cohost", "cohostAnswer", "handover", "remove", "allow", "open", "end"]);
+export const CHAT_OPS = new Set(["streamLinks", "ask", "cancel", "invite", "answer", "decline", "mute", "demote", "cohost", "cohostAnswer", "handover", "remove", "allow", "open", "end"]);
 const TARGETED = new Set(["invite", "answer", "mute", "demote", "cohost", "handover", "remove", "allow"]);
 export const AUDIENCE_FEATURES = ["roles-v1", "reactions-v1", "hand-emoji-v1"];
 // A transient reaction's life on every client (players.js shows the island's for the same time), and the limits on
@@ -151,6 +156,8 @@ export class Audience extends DurableObject {
     this.inspect = inspectReporter(ctx, env, "Audience", () => this.chat ? chatName(this.chat.id) : AUDIENCE_NAME, () => this.inspectState());
     // A hosted chat's own word (null for the old public object): its id, title, zone and host, and its roles.
     this.chat = null;
+    this.renewing = null;
+    this.checking = { voice: null, video: null };
     this.roles = null;
     this.listedSig = "";
     // Words for the island room it has not yet taken (`tellIsland`), account -> { on, chat }: kept past the chat's end, so
@@ -188,6 +195,7 @@ export class Audience extends DurableObject {
       if (chat) {
         this.chat = { ...chat, zone: restoredMode(chat.zone) };
         this.roles = createRoles({ saved: await ctx.storage.get("roles") });
+        this.members.failed = await ctx.storage.get("membersPending") === true;
         await this.throws.restore();
       }
       // Retire pre-pilot attachments on wake. Persist the retry before forgetting the original room.
@@ -202,6 +210,8 @@ export class Audience extends DurableObject {
       // An older save's words are a bare `on` for the chat it held.
       this.islandWords = new Map(((await ctx.storage.get("islandWords")) || []).map(([id, w]) => [id, typeof w === "boolean" ? { on: w, chat: chat && chat.id } : w])
         .filter(([, w]) => w && CHAT_ID.test(w.chat || "")));
+      const directory = await ctx.storage.get("directoryGone");
+      this.directoryGone = typeof directory === "string" && CHAT_ID.test(directory) ? directory : null;
       const gone = await ctx.storage.get("membersGone");
       this.members.gone = typeof gone === "string" && CHAT_ID.test(gone) ? gone : null;
       // The model reads these limits as it goes: a chat opened later raises them to a chat's own (`open`).
@@ -256,7 +266,9 @@ export class Audience extends DurableObject {
       this.cloudsSig = (await ctx.storage.get("cloudsSig")) ?? "[]";
       this.cloudsChanged();
       this.inspect.woke(this.sockets.size);
-      if (this.retiring) await this.scheduleAlarm();
+      // Retry from the restored sockets, moderation and camera, never a saved copy of an old roster.
+      if (this.members.failed && !this.members.busy) this.reportMembers(true);
+      if (this.retiring || this.directoryGone) await this.scheduleAlarm();
     });
   }
 
@@ -320,7 +332,7 @@ export class Audience extends DurableObject {
     // A quiet hold a return to the stage ended goes from storage too, or a wake would bring the old row back.
     if (this.model.quietChanged()) await this.saveQuiet();
     if (this.chat) this.listed();
-    if (this.chat && (deltas.length || this.members.failed)) this.reportMembers();
+    if (this.chat && (deltas.length || this.members.failed && !this.members.busy)) this.reportMembers();
     if (!deltas.length) return deltas;
     await this.ctx.storage.put("meta", { epoch: this.model.epoch, revs: this.model.revs() });
     for (const delta of deltas) {
@@ -559,15 +571,64 @@ export class Audience extends DurableObject {
     next = Math.min(next, this.media.nextCleanup(), this.gameplay.next());
     if (this.roles) next = Math.min(next, this.roles.nextAt(), this.model.quietUntil(), this.throws.next(Date.now()));
     // Someone on the stage: look for a silent connection every SWEEP_MS (`sweepSilent`).
+    if (this.chat?.voice && !this.roles.ended) {
+      for (const kind of ["voice", "video"]) {
+        const budget = this.chat[kind];
+        if (budget) next = Math.min(next, this.checking[kind] === budget ? budget.stopAt : budget.renewAt);
+      }
+    }
     if (this.chat && this.roles && !this.roles.ended && this.stageHeld()) next = Math.min(next, Date.now() + SWEEP_MS);
-    if (this.islandWords.size || this.members.gone || this.retiring) next = Math.min(next, Date.now() + ISLAND_RETRY_MS);
+    if (this.members.failed && !this.roles.ended) next = Math.min(next, Date.now() + MEMBERS_RETRY_MS);
+    if (this.islandWords.size || this.members.gone || this.retiring || this.directoryGone) next = Math.min(next, Date.now() + ISLAND_RETRY_MS);
     if (next === Infinity) return;
     const current = await this.ctx.storage.getAlarm();
     if (!current || current > next) await this.ctx.storage.setAlarm(next);
   }
 
+  async chatListed() {
+    try { return await this.env.CHATS.getByName(DIRECTORY_NAME).has(this.chat.id); }
+    catch { return null; }
+  }
+
+  // Each sender can take longer than the other has left. Guard the whole
+  // check, including the directory and Room calls, and wake at its hard stop
+  // if it never returns. Never replace a newer reservation on a late reply.
+  async checkLease(kind, budget, listing) {
+    this.checking[kind] = budget;
+    try {
+      const listed = await listing;
+      if (this.roles.ended || this.chat[kind] !== budget) return;
+      if (listed === false || Date.now() >= this.chat.voice.stopAt) await this.endVoice();
+      else if (Date.now() >= budget.stopAt) await this.endGameplay();
+      else if (!listed) {
+        budget.renewAt = Math.min(budget.stopAt, Date.now() + 1000);
+        await this.ctx.storage.put("chat", this.chat);
+      } else if (kind === "voice") await this.renewVoice();
+      else await this.renewVideo(budget);
+    } finally {
+      if (this.checking[kind] === budget) this.checking[kind] = null;
+      await this.scheduleAlarm();
+    }
+  }
+
   async alarm() {
     const now = Date.now();
+    if (this.directoryGone) await this.unlist();
+    if (this.chat?.voice && !this.roles.ended) {
+      let listing;
+      for (const kind of ["voice", "video"]) {
+        const budget = this.chat[kind];
+        if (!budget || budget.renewAt > now || this.roles.ended) continue;
+        if (this.checking[kind] === budget) {
+          if (now >= budget.stopAt) this.background(kind === "voice" ? this.endVoice() : this.endGameplay());
+          continue;
+        }
+        listing ||= this.chatListed();
+        const check = this.checkLease(kind, budget, listing);
+        if (this.chat.video) this.background(check);
+        else await check;
+      }
+    }
     this.gameplay.sweep(now);
     if (this.chat) { this.throws.sweep(now); this.media.announce(); }
     this.sweepSilent(now);
@@ -590,7 +651,14 @@ export class Audience extends DurableObject {
     this.sourcesChanged();
     this.listenersChanged();
     this.cloudsChanged();
-    if (this.media.cleanup.length) await this.media.runCleanup();
+    if (this.media.cleanup.length && !this.cleaning) {
+      // A slow SFU close must not hold the next metered alarm. The cleanup
+      // queue persists independently and still contributes a retry deadline.
+      if (this.chat?.voice && !this.roles.ended) {
+        this.cleaning = this.media.runCleanup().finally(() => { this.cleaning = null; });
+        this.background(this.cleaning);
+      } else await this.media.runCleanup();
+    }
     this.confirmRetired();
     this.inspect.peak("cleanupJobs", this.media.cleanup.length);
     this.inspect.tick();
@@ -691,11 +759,15 @@ export class Audience extends DurableObject {
     if (request.headers.get("upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
     const who = readPrincipal(request.headers.get("x-audience-principal"));
     if (!who) { this.inspect.count("refusePrincipal"); return new Response("Forbidden", { status: 403 }); }
+    const voice = this.chat?.voice;
+    if (voice && !this.roles.ended && this.roles.host === who.id && !await stillEligible(this.env, voice))
+      return new Response("Unavailable", { status: 503 });
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     // A chat that has ended, or someone its hosts removed or who was put out for flooding and has not waited, gets a
     // socket that says so and closes.
-    const shut = !this.chat && url.searchParams.get("chat") ? [CLOSE.ended, "ended"] : this.roles && this.roles.ended ? [CLOSE.ended, "ended"]
+    const stopped = this.chat?.voice?.stopped || this.chat?.voice?.stopAt <= Date.now();
+    const shut = stopped || !this.chat && url.searchParams.get("chat") || this.roles?.ended ? [CLOSE.ended, "ended"]
       : this.roles && this.roles.isRemoved(who.id) ? [CLOSE.removed, "removed"]
       : this.floods.has(who.id, Date.now()) ? [CLOSE.full, "flood"] : null;
     if (shut) { server.accept(); server.close(shut[0], shut[1]); return new Response(null, { status: 101, webSocket: client }); }
@@ -842,7 +914,7 @@ export class Audience extends DurableObject {
   async requestSpeaker(c, msg = {}) {
     // In a chat a host's leave decides (docs/ooga-chat-hosts.md); in the old public object, the island's contributor rule.
     const chat = !!this.roles;
-    if (chat ? !this.roles.mayLease(c.id, Date.now()) : !c.eligible) return { ok: false, code: chat ? "not_allowed" : "capability_required" };
+    if (!this.mayOf(c)) return { ok: false, code: chat ? "not_allowed" : "capability_required" };
     if (!c.zone) return { ok: false, code: "zone_required" };
     const zone = c.zone;
     let answer;
@@ -883,7 +955,7 @@ export class Audience extends DurableObject {
       this.tellYou(o.connId, "moved");
     }
     // Leave is asked again after every wait above: an invite may have lapsed, or a host moved them, meanwhile.
-    if (chat && !this.roles.mayLease(c.id, Date.now())) return { ok: false, code: "not_allowed" };
+    if (chat && !this.mayOf(c)) return { ok: false, code: "not_allowed" };
     const granted = this.model.requestSpeaker(c.connId, { eligible: true, generation: this.nextGeneration(), until: Date.now() + PENDING_MS,
       character: typeof answer.character === "string" ? answer.character : null });
     if (chat && granted.ok && granted.changed) {
@@ -922,12 +994,118 @@ export class Audience extends DurableObject {
 
   mayOf(c) { return this.roles ? this.roles.mayLease(c.id, Date.now()) : !!c.eligible; }
 
+  // The Room supplies only mutual partners. Fill gaps in the live names with one private read,
+  // keyed by account ID so a rename never changes which link the host controls.
+  async #streamPartnerNames(partners) {
+    const missing = new Map();
+    for (const p of partners) {
+      const here = this.model.people.get(p.id)?.info;
+      p.login ||= here?.login;
+      p.display ||= here?.display;
+      if (!p.login) missing.set(Number(p.id.slice(3)), p);
+    }
+    if (!missing.size || !this.env.DB) return;
+    let rows;
+    try {
+      rows = await rosterReply(this.env.DB.prepare(`SELECT id, login, display FROM players
+        WHERE id IN (SELECT value FROM json_each(?1)) AND banned_at IS NULL`)
+        .bind(JSON.stringify([...missing.keys()])).all(), 1000);
+    } catch { return; } // Names are optional. Keep the controls usable on a slow or unavailable D1.
+    for (const { id, login, display } of rows.results) {
+      const p = missing.get(id);
+      p.login = login;
+      p.display ||= display;
+    }
+  }
+
+  // Only the host can inspect the private mutual list. Recheck after the island lookup, including the
+  // broadcast key, so a delayed button press never changes a subsequent stream in the same chat.
+  async streamLinks(c, msg) {
+    const own = () => this.chat.stream?.host === c.id && this.roles.host === c.id && !this.roles.ended &&
+      c.zone && this.model.conns.get(c.connId) === c;
+    if (!own()) return { ok: false, code: "not_host" };
+    const key = this.chat.stream.key;
+    const write = msg.on !== undefined || msg.id !== undefined;
+    if (msg.key !== key || write && (typeof msg.on !== "boolean" || typeof msg.id !== "string")) return { ok: false, code: "malformed" };
+    const host = Number(c.id.slice(3)), before = this.chat.stream, all = msg.id === "all";
+    // The global choice needs no partner lookup. Apply it even during a Room outage.
+    if (all) this.changeLinks({ ...before, linked: msg.on, exceptions: [] });
+    const partners = new Map();
+    let partial = false, owners = ["island"];
+    if (splitIsland(this.env) && this.env.SITE_VOICE !== "1") {
+      // With local audio, a partner can receive a card from a different home than
+      // the host's. The aquarium and casino both use the island's saved links.
+      try { owners = await occupiedRooms(this.env); }
+      catch {
+        partial = true;
+        owners = worldNames(this.env).filter(name => !name.startsWith("island:"));
+      }
+      owners = owners.filter(name => name !== "emberden-aquarium" && name !== "emberden-casino");
+      if (!own() || this.chat.stream.key !== key) return { ok: false, code: "not_host" };
+    }
+    // Allow the island's own roster read to time out and return unknown statuses.
+    const groups = await Promise.allSettled(owners.map(async name =>
+      rosterReply(this.env.ROOM.getByName(name).streamPartners(host), name === "island" ? 5000 : 3000)));
+    for (const group of groups) {
+      if (group.status === "rejected") { partial = true; continue; }
+      for (const p of group.value) {
+        const prior = partners.get(p.id);
+        if (!prior) partners.set(p.id, p);
+        else {
+          if (!prior.login) prior.login = p.login;
+          if (!prior.display) prior.display = p.display;
+          if (p.quiet || prior.quiet == null) prior.quiet = p.quiet;
+        }
+      }
+    }
+    if (!own() || this.chat.stream.key !== key) return { ok: false, code: "not_host" };
+    let s = this.chat.stream;
+    if (write && !all) {
+      // A delayed individual edit must not undo a newer global choice in either host tab.
+      if (s !== before || partial && !partners.has(msg.id)) return { ok: false, code: "unavailable" };
+      if (!partners.has(msg.id) || s.paused.includes(msg.id)) return { ok: false, code: "not_allowed" };
+      // A home that emptied during the stream can become occupied again.
+      const exceptions = (s.exceptions || []).filter(id => id !== msg.id);
+      if (msg.on !== s.linked) {
+        if (exceptions.length >= STREAM_OVERRIDES_MAX) return { ok: false, code: "full" };
+        exceptions.push(msg.id);
+      }
+      s = { ...s, exceptions };
+      this.changeLinks(s);
+    }
+    await this.#streamPartnerNames(partners.values());
+    if (!own() || this.chat.stream.key !== key) return { ok: false, code: "not_host" };
+    s = this.chat.stream;
+    return { ok: true, reply: { streamLinks: { key, partial, linked: s.linked, overrides: !!s.exceptions?.length, revision: s.revision || 0,
+      partners: Array.from(partners.values(), ({ id, login, display, quiet }) => ({ id, login, display: display || login || "GitHub #" + id.slice(3),
+        on: chatMembersRoom.allows(s, id), paused: s.paused.includes(id) || !!quiet, unknown: quiet === null, removed: this.roles.isRemoved(id) })) } } };
+  }
+
+  changeLinks(s) {
+    s.revision = (s.revision || 0) + 1;
+    this.chat.stream = s;
+    this.background(this.ctx.storage.put("chat", this.chat));
+    this.tellYouId(s.host);
+    this.reportMembers(true);
+  }
+
+  endStreamLinks() {
+    delete this.chat.pauseLinksFor;
+    if (!this.chat.stream) return;
+    const host = this.chat.stream.host;
+    delete this.chat.stream;
+    this.tellYouId(host);
+  }
+
   /** The visitor's own standing: the roster's, and in a chat their rank, request and an invite's expiry. */
   youFor(connId) {
     const you = this.model.youOf(connId);
     const c = this.model.conns.get(connId);
     if (!this.roles || !c) return you;
     const now = Date.now(), invite = this.roles.inviteUntil(c.id, now);
+    if (this.roles.host === c.id && this.stopEndsChat()) you.stopEndsChat = true;
+    const s = this.chat.stream;
+    if (s?.host === c.id && this.roles.host === c.id) { you.streamKey = s.key; you.linkRevision = s.revision || 0; }
     return { ...you, rank: this.roles.rankOf(c.id), request: this.roles.requestOf(c.id, now), ...(invite ? { inviteUntil: invite } : {}) };
   }
 
@@ -956,6 +1134,23 @@ export class Audience extends DurableObject {
       else listeners++;
     }
     return { chat: this.chatInfo(), stage, listeners, requests: this.roles.queue().length };
+  }
+
+  // Online Oogas can find an island listener or an active speaker. A held row, an unjoined
+  // socket and a listener in the standalone app alone never identify a room.
+  playerCall(player) {
+    if (!this.chat || this.roles.ended || this.roles.isRemoved(`gh:${player}`)) return null;
+    const p = this.model.people.get(`gh:${player}`);
+    if (!p) return null;
+    const now = Date.now();
+    let joinedAt = 0;
+    for (const c of p.conns.values()) {
+      if (c.zone !== this.zoneOf() || c.authUntil <= now || this.sockets.get(c.connId)?.readyState !== 1 ||
+          now - this.heardOf(c.connId) >= SILENT_MS) continue;
+      if (c.lease?.state === "active") return { stage: true, joinedAt: c.lease.since };
+      if (c.principal === `ob_${player}`) joinedAt = Math.max(joinedAt, c.joinedAt);
+    }
+    return joinedAt ? { stage: false, joinedAt } : null;
   }
 
   present(id) { const p = this.model.people.get(id); return !!p && p.conns.size > 0; }
@@ -991,6 +1186,14 @@ export class Audience extends DurableObject {
   tellYouId(id, reason = "") { const p = this.model.people.get(id); if (p) for (const connId of p.conns.keys()) this.tellYou(connId, reason); }
 
   async rolesChanged() {
+    if (this.chat.video && this.roles.host !== "gh:" + this.chat.video.id) await this.endGameplay();
+    // Setup choices belong only to the host who made them, even before the camera is ready.
+    if ((this.chat.pauseLinksFor && this.chat.pauseLinksFor !== this.roles.host) ||
+        (this.chat.stream && this.chat.stream.host !== this.roles.host)) {
+      this.endStreamLinks();
+      this.background(this.ctx.storage.put("chat", this.chat));
+      this.reportMembers(true);
+    }
     this.gameplay.sweep(Date.now());
     await this.ctx.storage.put("roles", this.roles.save());
     this.listed();
@@ -1052,8 +1255,12 @@ export class Audience extends DurableObject {
       people.push({ id: r.id, login: r.login, display: r.display, speaking: !!(r.rank || r.role === "speaker") });
     }
     people.sort((a, b) => b.speaking - a.speaking);
-    const publisher = this.chat.zone === "live" && this.gameplay.info().phase === "live" ? this.roles.host : null;
-    return { ...(publisher ? { publisher } : {}), title: this.chat.title, speakers, listeners, ids, people: people.slice(0, PEOPLE_MAX) };
+    // During handover the previous camera can still be draining. A new host needs their own ready publication.
+    const publisher = this.chat.stream?.host === this.roles.host && this.gameplay.info().phase === "live" ? this.roles.host : null;
+    // Use the room's original public start time, even after a camera pause or a switch from Voice Only.
+    const stream = this.chat.stream && { ...this.chat.stream, startedAt: this.chat.startedAt,
+      removed: chatMembersRoom.exclusions(this.roles.removedIds()) };
+    return { ...(publisher ? { publisher } : {}), ...(stream ? { stream } : {}), title: this.chat.title, speakers, listeners, ids, people: people.slice(0, PEOPLE_MAX) };
   }
 
   /**
@@ -1069,22 +1276,42 @@ export class Audience extends DurableObject {
   /**
    * The island room hears this chat's title and counts as they change (room-chat-members.js): one report in flight, at
    * least MEMBERS_GAP_MS apart, a one-shot timer sending a burst's last change, and nothing while they are what it was
-   * told. A report that fails is sent again with the next change; the end's zeros are `sendGone`'s.
+   * told. Explicit link changes queue immediately so a quick pause and resume deliver both transitions.
+   * The alarm or a wake retries a missed report, even in a quiet chat. The end's zeros are `sendGone`'s.
    */
-  reportMembers() {
+  reportMembers(immediate = false) {
     const M = this.members;
     if (!this.chat || !this.roles || this.roles.ended || !this.env.ROOM) return;
     M.due = true;
-    if (M.timer || M.busy) return;
-    const wait = M.at + MEMBERS_GAP_MS - Date.now();
+    if (!immediate && (M.timer || M.busy)) return;
+    if (M.timer) { clearTimeout(M.timer); M.timer = 0; }
+    const wait = immediate ? 0 : M.at + MEMBERS_GAP_MS - Date.now();
     if (wait > 0) { M.timer = setTimeout(() => { M.timer = 0; this.reportMembers(); }, wait); return; }
     M.due = false;
     const report = this.summaryOf(), sig = JSON.stringify(report), id = this.chat.id;
-    if (sig === M.sent) { M.failed = false; return; }
+    if (!immediate && !M.failed && sig === M.sent) return;
     M.at = Date.now(); M.busy = true;
-    M.queue = M.queue.then(() => this.env.ROOM.getByName("island").chatMembers(id, report.title, report.speakers, report.listeners, report.ids, report.people, ...(report.publisher ? [report.publisher] : [])))
-      .then(() => { M.sent = sig; M.failed = false; }, () => { M.failed = true; })
-      .then(() => { M.busy = false; if (M.due) this.reportMembers(); });
+    const queued = M.queue = M.queue.then(async () => {
+      let told = false;
+      try {
+        const reply = await rpcValue(this.env.ROOM.getByName("island").chatMembers(id, report.title, report.speakers,
+          report.listeners, report.ids, report.people, ...(report.stream ? [report.publisher || null, report.stream] : report.publisher ? [report.publisher] : [])));
+        told = reply?.ok === true;
+      } catch { /* the alarm retries the latest state */ }
+      if (told) {
+        M.sent = sig;
+        if (M.failed) {
+          M.failed = false;
+          await this.ctx.storage.delete("membersPending");
+        }
+      } else if (!this.roles.ended) {
+        if (!M.failed) {
+          M.failed = true;
+          await this.ctx.storage.put("membersPending", true);
+        }
+        await this.scheduleAlarm();
+      }
+    }).then(() => { if (M.queue === queued) { M.busy = false; if (M.due) this.reportMembers(); } });
     this.background(M.queue);
   }
 
@@ -1203,6 +1430,7 @@ export class Audience extends DurableObject {
     const speaking = (id) => conns(id).some((o) => o.lease && o.lease.state === "active");
     let res;
     switch (msg.type) {
+      case "streamLinks": return this.streamLinks(c, msg);
       case "ask":
         res = R.ask(me, now, conns(me).some((o) => o.lease));
         // On an open stage an ask is approved at once: the asker is invited, and hosts hear nothing to answer.
@@ -1274,6 +1502,8 @@ export class Audience extends DurableObject {
         }
         break;
       case "handover":
+        if (this.chat.voice && me === R.host && (!await stillEligible(this.env, this.chat.voice) ||
+            this.model.conns.get(c.connId) !== c)) return { ok: false, code: "unavailable", retryable: true };
         res = R.handover(me, target, now);
         if (res.ok) { this.touchId(me); this.touchId(target); this.notify(null, { kind: "host", id: target, by: me }); this.tellYouId(me); this.tellYouId(target); this.sendRemoved([target]); this.sendChatInfo(); }
         break;
@@ -1296,12 +1526,17 @@ export class Audience extends DurableObject {
         break;
       default: res = { ok: false, code: "malformed" };
     }
-    if (res.ok && res.changed !== false) await this.rolesChanged();
+    if (res.ok && res.changed !== false) {
+      if (this.chat.stream && (msg.type === "remove" || msg.type === "allow")) this.changeLinks(this.chat.stream);
+      await this.rolesChanged();
+    }
     return res;
   }
 
   /** What the clock changed in a chat: lapsed invites, the held host's hold run out (a new host, or the end). */
   async rolesTick(now) {
+    if (this.chat.voice && this.roles.hostAway && this.roles.hostAway <= now &&
+        !await stillEligible(this.env, this.chat.voice)) return this.endVoice();
     const t = this.roles.tick(now, (id) => this.present(id));
     for (const id of t.expired) { this.touchId(id); this.tellYouId(id); this.notify([id], { kind: "expired" }); }
     if (t.host) { this.touchId(t.host); this.notify(null, { kind: "host", id: t.host }); this.tellYouId(t.host); this.sendRemoved([t.host]); this.sendChatInfo(); }
@@ -1310,9 +1545,52 @@ export class Audience extends DurableObject {
     if (t.ended) await this.endChat("host_left");
   }
 
+  // Only the original payer can fund this chat. The sender seals one window before
+  // accepting another. A simultaneous End waits for the replacement and closes it too.
+  async renewVoice() {
+    const voice = this.chat.voice;
+    if (this.roles.ended) return;
+    if (this.renewing) return this.renewing;
+    // An upgrade can start just before voice's idle cutoff. A playing viewer
+    // keeps the chat active even before the first video window settles.
+    const active = this.chat.videoDelivered || this.chat.videoWatched ||
+      this.chat.video?.stopAt > Date.now() && this.gameplay.watched();
+    delete this.chat.videoDelivered;
+    delete this.chat.videoWatched;
+    this.renewing = finishMedia(this.env, voice, true, active).then(async next => {
+      if (next) {
+        this.chat.voice = next;
+        await this.ctx.storage.put("chat", this.chat);
+      } else voice.stopped = true;
+    });
+    try { await this.renewing; } finally { this.renewing = null; }
+    if (voice.stopped) await this.endVoice();
+  }
+
+  async endVoice() {
+    if (this.roles.ended) return;
+    this.roles.end(this.roles.host);
+    await this.rolesChanged();
+    await this.endChat("ended");
+  }
+
+  // An older stream without a voice reservation cannot fall back to unmetered voice.
+  stopEndsChat() {
+    return this.chat.zone === "live" && !this.chat.voice && this.env.OOGA_PLUS_CHAT === "1" && !!this.env.VOICE_HOSTING;
+  }
+
+  async unlist() {
+    try {
+      if (!(await this.env.CHATS.getByName(DIRECTORY_NAME).end(this.directoryGone))?.ok) return;
+    } catch { return; }
+    await this.ctx.storage.delete("directoryGone");
+    this.directoryGone = null;
+  }
+
   /** The chat ends: everyone hears so, every socket closes, and it leaves the directory. */
   async endChat(reason) {
-    this.gameplay.stop();
+    const stopping = this.chat.video ? this.endGameplay() : this.gameplay.stop();
+    const voice = this.finishVoice();
     this.throws.stop();
     this.textReceipts.clear();
     this.textBuckets.clear();
@@ -1320,7 +1598,13 @@ export class Audience extends DurableObject {
     for (const connId of [...this.sockets.keys()]) this.close(connId, CLOSE.ended, "ended");
     this.model.expire(Infinity);
     await this.flush();
-    if (this.env.CHATS) await this.env.CHATS.getByName(DIRECTORY_NAME).end(this.chat.id).catch(() => {});
+    await Promise.all([stopping, voice]);
+    if (this.env.CHATS) {
+      this.directoryGone = this.chat.id;
+      await this.ctx.storage.put("directoryGone", this.directoryGone);
+      await this.scheduleAlarm();
+      await this.unlist();
+    }
     // The speakers' last words to the island (their island voice free again) go now; any the Room did not take stay,
     // with the chat they name, and the alarm sends them again even after the chat is gone.
     for (const [id, w] of [...this.islandWords]) await this.sendIsland(id, w);
@@ -1335,8 +1619,111 @@ export class Audience extends DurableObject {
     }
     // Nothing else of an ended chat is kept: its title, host and every account id its roles named go (media cleanup's own
     // bookkeeping stays until it drains). Woken again, the object has no chat and refuses every socket as ended.
-    await this.ctx.storage.delete(["chat", "roles", "meta", "world", "watch", "sourcesSig", "cloudsSig", "copy", "looks", "quiet", "handoffs", "throwSettings", ...(this.islandWords.size ? [] : ["islandWords"])]);
+    await this.ctx.storage.delete(["chat", "roles", "meta", "world", "watch", "sourcesSig", "cloudsSig", "copy", "looks", "quiet", "handoffs", "throwSettings", "membersPending", ...(this.islandWords.size ? [] : ["islandWords"])]);
     await this.scheduleAlarm();
+  }
+
+  // Settle each sender within its own grace period, including when the other
+  // sender is still finishing a renewal.
+  async finishVoice() {
+    if (this.renewing) await this.renewing;
+    if (this.chat.voice && !this.chat.voice.stopped) await finishMedia(this.env, this.chat.voice, false);
+  }
+
+  // Only a fresh, confirmed upgrade can put a new host on air. Stop peers
+  // synchronously before awaiting the sender or directory.
+  async endGameplay() {
+    const video = this.chat.video;
+    delete this.chat.video;
+    this.chat.zone = "none";
+    this.endStreamLinks();
+    this.gameplay.stop();
+    if (!this.roles.ended) {
+      await this.ctx.storage.put("chat", this.chat);
+      this.listed();
+      this.reportMembers(true);
+    }
+    if (!video) return;
+    if (this.renewingVideo) await this.renewingVideo;
+    if (!video.stopped) await finishMedia(this.env, video, false);
+    // Stop, handover and a racing renewal all settle through this path.
+    if (video.delivered && !this.roles.ended) {
+      this.chat.videoDelivered = true;
+      await this.ctx.storage.put("chat", this.chat);
+    }
+  }
+
+  async renewVideo(video) {
+    if (this.renewingVideo) return this.renewingVideo;
+    const live = this.gameplay.info().phase === "live";
+    const ready = await gameplayView(this.env, video.id, live);
+    if (this.chat.video !== video || this.roles.ended || this.renewingVideo) return;
+    // Neither Room may own the socket in the middle of a transfer. Retry
+    // within the existing reservation, without extending the sender deadline.
+    if (live && ready === null && Date.now() < video.stopAt) {
+      video.renewAt = Math.min(video.stopAt, Date.now() + 1000);
+      return;
+    }
+    if (ready !== true) return this.endGameplay();
+    this.renewingVideo = finishMedia(this.env, video, true).then(async next => {
+      video.stopped = true;
+      if (this.chat.video !== video || this.roles.ended) {
+        if (next) {
+          await finishMedia(this.env, next, false);
+          if (next.delivered) video.delivered = true;
+        }
+        return;
+      }
+      if (next) {
+        if (video.delivered) this.chat.videoDelivered = true;
+        this.chat.video = next;
+        await this.ctx.storage.put("chat", this.chat);
+      }
+    });
+    try { await this.renewingVideo; } finally { this.renewingVideo = null; }
+    if (this.chat.video === video) await this.endGameplay();
+  }
+
+  // Order the reservation with listing updates. A counts change queued while we wait must not
+  // put the room back in Voice Only. Check the socket and host again before committing the change.
+  async beginGameplay(c, linkSpeakers = true, streamReset) {
+    const current = () => !this.roles.ended && this.roles.host === c.id && this.model.conns.get(c.connId) === c && c.zone;
+    const reserve = async () => {
+      if (!current()) return "host_required";
+      if (this.chat.zone !== "none") return "already_connected";
+      const result = await this.env.CHATS.getByName(DIRECTORY_NAME).reserveLive(this.chat.id, c.id, this.chat.voice,
+        Number.isSafeInteger(streamReset) ? streamReset : null);
+      if (!result.ok) return result.code;
+      if (result.allowance) return { allowance: result.allowance };
+      if (!current()) {
+        if (result.video) await releaseMedia(this.env, result.video);
+        return "host_required";
+      }
+      if (result.video) {
+        if (!await stillEligible(this.env, result.video) || !current() || !await activateMedia(this.env, result.video)) {
+          await releaseMedia(this.env, result.video);
+          return "unavailable";
+        }
+        if (!current() || this.chat.voice.stopAt <= Date.now()) {
+          await finishMedia(this.env, result.video, false);
+          return "host_required";
+        }
+        this.chat.video = result.video;
+      }
+      this.chat.zone = "live";
+      this.chat.pauseLinksFor = linkSpeakers ? null : c.id;
+      await this.ctx.storage.put("chat", this.chat);
+      this.sendChatInfo();
+      return "";
+    };
+    const pending = this.roomQueue.then(reserve).catch(() => "unavailable");
+    this.roomQueue = pending;
+    const error = await pending;
+    // Release a reservation whose caller went away, including an unanswered directory call.
+    this.listedSig = "";
+    this.listed();
+    if (this.chat.video) await this.scheduleAlarm();
+    return error;
   }
 
   /** What the directory lists of this chat, sent whenever it differs from what it was last told. */
@@ -1348,7 +1735,10 @@ export class Audience extends DurableObject {
     const sig = JSON.stringify(entry);
     if (sig === this.listedSig) return;
     this.listedSig = sig;
-    this.roomQueue = this.roomQueue.then(() => this.env.CHATS.getByName(DIRECTORY_NAME).update(this.chat.id, entry)).catch(() => {
+    this.roomQueue = this.roomQueue.then(() => {
+      entry.zone = this.chat.zone;
+      return this.env.CHATS.getByName(DIRECTORY_NAME).update(this.chat.id, entry);
+    }).catch(() => {
       if (this.listedSig === sig) this.listedSig = "";
     });
     this.background(this.roomQueue);
@@ -1363,9 +1753,21 @@ export class Audience extends DurableObject {
     if (!meta || !CHAT_ID.test(meta.id) || typeof meta.title !== "string" || meta.title.length > CHAT_TITLE_MAX || !isChatLand(meta.zone) || !ID.test(meta.host)
       || !meta.hostInfo || typeof meta.hostInfo.login !== "string") return { ok: false };
     const now = Date.now();
+    if (meta.zone === "live" && this.env.OOGA_PLUS_LIVE === "1" && !meta.video) return { ok: false };
+    if (meta.video && (meta.zone !== "live" || !meta.voice || meta.video.session !== meta.voice.session ||
+        meta.host !== "gh:" + meta.video.id || !await stillEligible(this.env, meta.video))) return { ok: false };
+    if (meta.voice && (meta.zone === "live" && !meta.video || meta.host !== "gh:" + meta.voice.id ||
+        !await activateMedia(this.env, meta.voice))) return { ok: false };
+    if (meta.video && !await activateMedia(this.env, meta.video)) {
+      await finishMedia(this.env, meta.voice, false);
+      return { ok: false };
+    }
     this.chat = { id: meta.id, title: meta.title, zone: meta.zone, startedAt: now,
+      ...(meta.voice ? { voice: meta.voice } : {}), ...(meta.video ? { video: meta.video } : {}),
+      pauseLinksFor: meta.zone === "live" && meta.linkSpeakers === false ? meta.host : null,
       hostInfo: { login: meta.hostInfo.login.slice(0, 39), display: String(meta.hostInfo.display || meta.hostInfo.login).slice(0, 50), character: meta.hostInfo.character || null } };
     this.roles = createRoles({ host: meta.host, now });
+    if (meta.open === true) this.roles.setOpen(meta.host, true, now);
     Object.assign(this.limits, limitsOf(this.env, true));
     await this.ctx.storage.put({ chat: this.chat, roles: this.roles.save() });
     await this.scheduleAlarm();

@@ -6,9 +6,23 @@ actions when the studio is served with sign-in. Pose, Test scene, Camera & play 
 
 The game, the studio and browser regression checks use the same layout.
 
+The shared Menu offers [Ooga+](ooga-plus.md#my-ooga) above the account row when
+the island enables it for a signed-in player. The [dialog layout](../src/ooga-plus.css)
+keeps the close button above the scrolling details in short windows. Closing the
+dialog clears private dates.
+When profile dates are available, the owner previews the line in this dialog,
+checks or clears **Show Ooga+ membership on my profile** and selects **Save preference**.
+The public line sits below the name, separate from the bio and earned badges.
+Optional private hosting details use the same scrolling panel. A stop or reset
+deadline clears old usage without interrupting a change to profile visibility.
+
 At startup the jungle curtain covers restored windows, notices and account prompts.
 The donation link and sign-in or X linking results open their dialogs once the curtain has lifted.
 If loading fails, the visitor can still retry or reload.
+The bridge preparation screen also hides panels during an island rebuild.
+
+A linked player in island voice sees the newest eligible stream invitation. Arrows cycle through
+other invitations in place. Select the host to see the title and **Not now**, or **Join** to listen.
 
 ## What goes where
 
@@ -28,12 +42,27 @@ If loading fails, the visitor can still retry or reload.
   touch screen's target, which switches between carry and combat, show only where the player can switch: not in a game with no Ooga to walk (Drop, Orbit, Mine, the hall's
   machines and cabinets), while a game keeps the Ooga in combat (the ghost hunt), or at a card table; Cloud Hopper keeps
   it.
-- **Top centre** starts level with the rail, inside the safe area. Music or Room controls comes first,
-  followed by the microphone note, pet control and player or duel controls. Selecting another player's
-  Ooga shows their name, Profile, Duel and a speaker button to mute them for yourself. The slider beside
-  the speaker changes their voice volume for you and shares the setting with their profile. On touch
-  and narrow screens, the speaker, slider and percentage stay together below the actions. Zap sats appears
-  between Profile and Duel when the player's profile lists a valid Bitcoin tip address. The QR dialog
+- **Character Profile** opens on narrow screens with your name, GitHub handle and **Edit Profile**
+  under your 3D Ooga. Pet controls, My Room, badges and moderation follow when available.
+  **Edit Profile** opens the editor in the same panel. Save returns to the overview. Back or Escape
+  asks before discarding edits. On wider screens the editor stays beside your Ooga.
+  The editor shows display name and bio first. Sayings, Accounts & links and Bitcoin tips
+  expand independently. Once you edit a field, the actions stay
+  in reach as you scroll the form. **Review errors** opens the first section that needs attention and
+  focuses the field.
+- **Another player's profile** links to GitHub beside their name. **Their room** shows their
+  public room number when they have one. On the main island, **Show on map** opens the room's
+  HQ or B1 floor plan and highlights the room without moving you or granting entry. Below the bio, the action to give or revoke access to
+  your own room sits with voice and duel controls. Each appears when available. Links, Bitcoin
+  tips and Sayings expand independently. Links and tips start open on wider screens. Copy and QR
+  are separate actions. The local appearance setting follows the player's collection, before moderation.
+- **Top centre** starts level with the rail, inside the safe area. Music or Room controls comes first.
+  Selecting another Ooga shows their portrait, name and Profile above the microphone note, even when
+  they're offline. Zap sats appears beside Profile when they publish a valid Bitcoin tip address.
+  Live players also have a speaker button to mute them for yourself, a volume slider shared with
+  their profile and Duel where available. On touch and narrow screens, the speaker, slider and
+  percentage stay together below the actions. Pet control follows the microphone note. Duel invitations
+  and fights without a selected Ooga stay below both. The QR dialog
   keeps the payment choices above the code and the address below it, even in short windows.
   On phones the labelled actions sit below the name and close button. Each line centres where it fits
   between equipment and rail or drops under the controls. On touch screens the optional corner map
@@ -49,6 +78,9 @@ If loading fails, the visitor can still retry or reload.
   In Valhodl, where the menu runs along the foot of the view with a mouse, the stack stands over that menu and the
   boat's hull.
 - **Top right**, the rail, left to right:
+  - **End game** during an arcade game, for the player only. The confirmation uses the game’s carved
+    name and artwork, explains the effect on other players, and focuses **Keep playing** in gold. The dark stone
+    **End game** button confirms the exit.
   - Sign in, a primary button as tall as the others, shown only while signed out where the page has a backend;
     on a phone (720px or narrower) its icon alone
   - a live player's microphone: grey before voice, where a press joins it, then green while open, filling with their
@@ -58,6 +90,8 @@ If loading fails, the visitor can still retry or reload.
   - the bell, with every notification (`docs/review-notices.md`); signed out it shows too, and its list says what signing
     in brings, with Sign in where the page can
   - Menu, which includes Map where destinations are available
+- **Map** lets you preview HQ, B1 or Disc on the main island. **Recenter** returns to your floor.
+  The corner radar follows your Ooga regardless of the floor you preview.
 - **Touch minimap** shows just the round radar, aligned with Menu’s right edge. It shrinks to fit above
   Jump when combat or the drawer lifts the controls. Tap it to open the full map. The controls beside
   the Corner minimap switch change the radar’s range independently of the full map.
@@ -85,9 +119,11 @@ If loading fails, the visitor can still retry or reload.
 
   Map, Controls and Sound share a shortcut row. Each opens directly from its button. Unavailable panel rows explain the sign-in requirement in place. Escape, × or a press outside closes it.
   The menu names a game with no zone line of its own (Ooga Drop, Orbit, Mine, Block Frenzy) by its title card.
-- **Shared controls.** Online Oogas, Contributing Oogas and Ooga Chat share one footer. It follows the lowest
-  visible bottom edge among those windows, with the frontmost winning a tie. The smile opens reactions for the
-  active voice session. Public voice reserves space for Mute/Unmute, the microphone picker and Join/Leave voice.
+- **Shared controls.** The footer stays on Ooga Chat whenever that panel is visible. Otherwise, Online Oogas
+  and Contributing Oogas share it. The window with the lower visible bottom edge gets the footer, with the
+  frontmost winning a tie. On phones, the expanded Ooga Chat drawer keeps the footer above the keyboard
+  while you type in Room chat. The smile opens reactions for the active voice session. Public voice reserves
+  space for Mute/Unmute, the microphone picker and Join/Leave voice.
   In a hosted chat, Menu’s Mic shortcut opens the same picker. Listeners can ask to speak or cancel, speakers can
   mute or switch to Listen only, and a host can end the chat or hand it to a co-host before leaving.
   If a profile fails to load, the selected handle stays visible alongside the player's voice controls.
@@ -125,9 +161,37 @@ If loading fails, the visitor can still retry or reload.
   place under the right thumb. Shoot! or Hit! stands under it in carry and combat, the pair centred on the same middle (dark
   glass, jump edged in amber and an attack in red, filled while pressed), the weapon in hand held to fire or wind up (the
   club taken out when nothing is in hand; Cloud Hopper's hook first while it holds one), shown only where the weapon
-  button is. Lifting another finger leaves the attack held. In the Hub, release Hit! for each cut. In Valhodl, Hit! uses the weapon selected in the yard
+  button is. A driven gorilla has Beat chest in the same spot outside gorilla-combat games; in those games the touch button is hidden and C still works. Lifting another finger leaves the attack held. In the Hub, release Hit! for each cut. In Valhodl, Hit! uses the weapon selected in the yard
   or the halls. Both buttons rise with the stick over an open drawer. Ooga Orbit and
-  Ooga Drop keep the right stick, which flies them.
+  Ooga Drop keep the right stick, which flies them. Where a drag looks, the move stick grows while it is held and comes to a
+  thumb that lands on the view in its corner, the lower left, until the lift (`--stick-grow` in style.css is how much it
+  grows). The resting ring sets the distance for walking and running. The larger ring gives visual feedback while held.
+  The constants at the top of controls.js and interact.js tune walking and looking. The stick and view ask Safari to
+  leave a press at the edge with the game. A ring (`#look-mark`) follows the thumb that
+  turns the view, and a drag that starts on JUMP, Hit! or Shoot! turns it too, the button still held. Held at the screen's
+  side, a looking thumb goes on turning the view that way, faster the nearer the side, until it slides back or lifts
+  (`TURN_PX`, `TURN_FULL` in controls.js). Separated thumbs can start walking and looking together. To pinch across
+  the move corner, start with two fingers close together. Away from that corner, start a pinch at any width.
+  A lost button lift releases the drag and attack when the touch list shows that thumb has gone. If the lift went
+  unheard entirely, the next press can take over. The other thumb can keep walking.
+
+## Ooga Arcade
+
+**Games** opens the floor guide. Each listing marks a destination, with a pointer to the
+stairs for a game on the other level. With live play available the main menu also opens
+the guide from other places. Live rows show the machine and the player's public name.
+In the hall, **Find** marks that machine. Walk up to see its moving parts or the playfield
+on the cabinet glass. The visitor keeps control of the camera. A wide retro view fits
+the glass to the full height, with controls in the side margins. An upright phone fits
+the board to the width. Nearby Oogas stay in their actual positions in the hall.
+Immersive games keep their own camera. The midway HUD shows the next star and marks the previous release
+on a timing meter. The practice switch slows solo games and leaves scores and tickets unchanged.
+
+Most results reuse the game's title art. Midway and retro games replace the in-play counters with the final
+score, stars and ticket balance. Air Hockey puts each score under its player and omits ticket awards in a duel.
+The wheel shows its net payout in place while the player stays in the hall. Cloud Hopper shows level times
+and Block Frenzy shows team standings. Ghost Hunt keeps its custom victory and defeat banners and shows
+the hunters' podium only after a win.
 
 ## The look
 
@@ -135,9 +199,12 @@ The island and Ooga Chat share dark glass, a thin border and system lettering th
 `src/native.css`. Use those tokens for new controls. The placement of Menu, the equipment row and the
 drawer lives in `src/style.css`. The panel titles and Feed the Oogas keep their carved lettering.
 
-The island, World Map and standalone Ooga Chat share the SVG dropdown triangle in `src/native.css`. It is 10px wide,
-12px from the right edge, with at least 6px clear of the label. Expandable sections point up while open.
-Single-choice dropdowns keep their native keyboard behavior and use the browser's arrow in forced colors.
+The island, World Map and standalone Ooga Chat share the SVG dropdown triangle in `src/native.css`.
+[Single-choice dropdowns](dropdowns.md) use Contributing Oogas' **Sort by** field and keyboard focus.
+Browsers that support customizable selects also share the option list, with 44px touch targets.
+Other browsers use the system picker. The triangle points up while a section is expanded or the browser reports the picker
+as `:open`. It points down again on dismissal, even if the selection stays the same. In forced
+colors mode the browser supplies the select arrow.
 
 On the mainland, the controls and controller guides, Tess's choices, map, donation and setup dialogs,
 voice picker and interaction prompts use the same glass, text and button states as the rail. Lagoon teal identifies
@@ -149,7 +216,9 @@ portraits keep their own artwork.
 
 Standalone [Ooga Chat](ooga-chat-app.md) keeps its near-black page and the shared glass. Its waveform purple
 (`#b18aff`) marks primary actions, keyboard focus, selections and slider levels. The island's Ooga Chat panel
-keeps the island colours.
+keeps the island colours. The purple waveform sits directly on the glass in Menu, the panel heading
+and Online Oogas. Press it beside an island player to preview their hosted chat, including when
+they're listening. Your own waveform brings your chat back into view.
 
 On small screens the chalkboard reserves room for tools before fitting its 8 by 5 canvas. In phone landscape
 the tools sit beside it. The controller editor scrolls between its header and footer. On narrow portrait screens, both pages keep the live controller diagram. Button mapping also shows the layout picker.
@@ -161,8 +230,8 @@ to reveal them while keeping the row below the tabs. Selecting bare ground or a 
 In short landscape windows the list sits beside the map
 with the switches below the map.
 
-Someone else's Ooga or gorilla, tapped, simply stays put: the refusal that it is not the visitor's own goes unsaid
-(`net.unsaid`, checked where `pilot.js`, `clanker-play.js` and the hub would toast it). Every other refusal is still said.
+Trying to take control of someone else's Ooga or gorilla leaves the visitor's own character in place.
+The ownership refusal stays silent (`net.unsaid`). Every other refusal is still said.
 
 ## Menu reference
 

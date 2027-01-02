@@ -38,9 +38,11 @@
   const HUB_CACHE = params.get("hubcache") || "auto";
   const MEMORY_REPORTED = Number.isFinite(DEVICE_MEMORY) && DEVICE_MEMORY > 0;
   const KEEP_HUB = HUB_CACHE === "keep" || HUB_CACHE !== "release" && (MEMORY_REPORTED ? DEVICE_MEMORY >= 8 : !COARSE);
-  // The cache follows the same rule. A Worker and the page can both hold an island during construction, and
-  // the cache is read only at boot, never for a released hub's rebuild. `?terrainworker=1` forces it, `=0` stops it.
-  const TERRAIN_CACHE = params.get("terrainworker") === "1" || params.get("terrainworker") !== "0" && KEEP_HUB;
+  // Every device reads the island a build of this version saved, at boot and when a released hub comes back, and saves
+  // the one it had to build. Only where the hub is kept does a Worker build it beside a cold boot: the Worker and the
+  // page both hold an island meanwhile. `?terrainworker=1` forces the Worker, `=0` stops both.
+  const TERRAIN_CACHE = params.get("terrainworker") !== "0";
+  const TERRAIN_WORKER = params.get("terrainworker") === "1" || TERRAIN_CACHE && KEEP_HUB;
   const mark = (name) => performance.mark(`ooga:${name}`);
   mark("boot");
   let sceneCanvas = $("scene");
@@ -48,11 +50,9 @@
   const overlayCtx = overlayCanvas.getContext("2d");
   // The overlay's CSS size, read on resize rather than in drawFade: a read there follows the HUD
   // writes of the scenes' overlays and forces a synchronous layout every faded frame (as in fx.js).
-  let overlayCssW = overlayCanvas.clientWidth, overlayCssH = overlayCanvas.clientHeight;
-  const overlayObserver = new ResizeObserver(() => {
-    overlayCssW = overlayCanvas.clientWidth;
-    overlayCssH = overlayCanvas.clientHeight;
-  });
+  let [overlayCssW, overlayCssH] = window.BL.fx.overlayBox(overlayCanvas);
+  window.BL.fx.fitOverlay(overlayCanvas, overlayCssW, overlayCssH);
+  const overlayObserver = new ResizeObserver(() => { [overlayCssW, overlayCssH] = window.BL.fx.overlayBox(overlayCanvas); });
   overlayObserver.observe(overlayCanvas);
   const curtain = $("curtain");
   const worldBlock = $("world-block"), worldBlockHeight = $("world-block-height");
@@ -89,7 +89,7 @@
       padSettings.open({ setup: true });
     } else if (what === "disconnected") {
       const pause = gamepad.CONTEXTS[gamepad.context]?.pauseKey;
-      if (pause && active && !transition) gamepad.tap(pause);
+      if (pause && active && !active.paused && !transition) gamepad.tap(pause); // the key toggles
       hud.toast("Controller disconnected");
     }
   });
@@ -314,12 +314,28 @@
   };
   // A room change that holds black for longer than this names where it is going: a phone can take seconds to build a
   // large room, and a plain black screen reads as a crash. A scene the routes do not name says only that it is loading.
+  // So does a screen whose graphics the browser has taken away, as a phone may while the page is in the background.
   const CROSSING_QUIET_MS = 500;
   const crossingStatus = $("crossing-status"), crossingName = $("crossing-name");
   let blackSince = 0;
+  // A fresh page has graphics again. Lost for good twice within LOST_AGAIN_MS, or with nowhere to note the first, the
+  // Canvas 2D fallback takes over.
+  const LOST_KEY = "oogaboogaland.graphics-lost", LOST_AGAIN_MS = 600000;
+  let reopening = false;
+  const firstLoss = () => {
+    try {
+      const last = Number(sessionStorage.getItem(LOST_KEY)), now = Date.now();
+      sessionStorage.setItem(LOST_KEY, String(now));
+      return now - last > LOST_AGAIN_MS;
+    } catch { return false; }
+  };
   const showCrossing = () => {
-    const t = transition, black = t && !t.failed && !t.lost && !cabinetView.held && deepCrossingStatus.hidden
+    const t = transition, black = renderer.lost || t && !t.failed && !t.lost && !cabinetView.held && deepCrossingStatus.hidden
       && (t.instant ? !t.ready || t.entering : fade === 1);
+    if (crossingStatus.hasAttribute("data-lost") !== renderer.lost) {
+      crossingStatus.toggleAttribute("data-lost", renderer.lost);
+      crossingStatus.hidden = true;
+    }
     if (!black) {
       blackSince = 0;
       if (!crossingStatus.hidden) crossingStatus.hidden = true;
@@ -327,6 +343,11 @@
     }
     blackSince ||= performance.now();
     if (!crossingStatus.hidden || performance.now() - blackSince < CROSSING_QUIET_MS) return;
+    if (renderer.lost) {
+      crossingName.textContent = "Restoring the view";
+      crossingName.hidden = crossingStatus.hidden = false;
+      return;
+    }
     const { next, place } = landing(t), { list, name } = window.BL.routes, of = list.filter((r) => r.path && r.scene === next.id);
     const route = of.find((r) => (r.place ?? null) === place) || of.find((r) => !r.place);
     crossingName.textContent = route ? route.title : next === scenes.hub ? name : "";
@@ -343,7 +364,7 @@
     if (transition) return false;
     // Leaving a scene leaves the public outdoor scope at once, before the fade, and stays out of it until the transition
     // settles, whatever the old scene's last frames report (outdoor-scope.js `hold`); the next scene reports after.
-    window.BL.gameplayCapture.pause();
+    window.BL.gameplayCapture.crossing();
     window.BL.outdoorScope.hold(true);
     controlsHelp.close();
     const deepReturn = active?.id === "deep" && id === "hub" && place === "timechain";
@@ -552,6 +573,7 @@
     // The previous visit has gone and leave cannot tear down a half-built one. Keep its controls held and offer
     // a way out, with honest wording: an entry error says nothing about whether the deployment changed.
     active = null;
+    window.BL.gameplayCapture.pause();
     window.BL.net.leaveCabinet();
     if (t) t.entering = t.building = t.lost = true;
     showCrossing();
@@ -570,6 +592,7 @@
   // plays over (`overIsland`) and the meshes the old one readied for it (`carries`). Between two that swap `together`
   // they go when the next has arrived.
   const depart = (next) => {
+    window.BL.arcadeLive.depart();
     const leaving = active, early = !KEEP_HUB && !together(next);
     if (early) {
       live.clear();
@@ -655,6 +678,18 @@
     else window.BL.hud.toast("That place could not be opened · try again");
     router.abandon();
   };
+  // The saved island for a scene about to build its own, read behind the curtain; null when there is none to read. Any
+  // failure leaves the ordinary build.
+  const savedIsland = (next, signal) => {
+    const options = BL.caves.islandOptions();
+    if (!TERRAIN_CACHE || !BL.terrainWorker || next !== scenes.hub && !next.overIsland || BL.terrain.hasIsland(options)) return null;
+    return (async () => {
+      try {
+        await BL.deferred.load("terrain-cache");
+        await BL.terrainCache.prepare(options, next.id, signal);
+      } catch { /* The build that follows makes the island, or stops with the same signal. */ }
+    })();
+  };
   // Pure model construction happens before leaving the complete old visit. Only a finished cache is published;
   // no partial HUD, input, crew, or network state belongs to a scene that has not been entered.
   // Where the hub is not kept the old visit goes first (`depart`), so a build that fails has nothing to return to and
@@ -684,7 +719,8 @@
       t.failed = error; t.ready = true; t.building = false; return true;
     }
     if (next === scenes.hub && parked.size) steps = restoreHub(steps);
-    runCrossingBuild(steps, next.id, t.controller.signal, deepRebuild).then(() => next.collectsLoad && BL.buildTasks.settle()).then(() => {
+    const build = () => runCrossingBuild(steps, next.id, t.controller.signal, deepRebuild), island = savedIsland(next, t.controller.signal);
+    (island ? island.then(build) : build()).then(() => next.collectsLoad && BL.buildTasks.settle()).then(() => {
       t.ready = true;
       t.entering = t.building = false;
     }, error => {
@@ -710,6 +746,7 @@
     if (failed) cabinetView.failed();
     if (failed && active && active.stay) active.stay();
     router.settled();
+    saveTerrain();
   };
   const stepTransition = (dt) => {
     // A scene entering in slices carries the transition on when its last slice is done (`swap`'s `done`).
@@ -740,7 +777,7 @@
     fade = 1 - Math.min(1, transition.t / FADE);
     if (fade === 0) settled();
   };
-  // Fills in CSS pixels (clientWidth/clientHeight, cached above), not backing-store pixels.
+  // Fills in CSS pixels (overlayBox, cached above), not backing-store pixels.
   const drawFade = () => {
     overlayCtx.globalAlpha = transition && transition.instant && (!transition.ready || transition.entering) ? 1 : fade;
     overlayCtx.fillStyle = "#000000";
@@ -891,7 +928,7 @@
     // Hold the fully black frame while resumable pure builders run; the old visit keeps its graph and controls.
     if (transition && transition.building) { drawFade(); return; }
     // The panels hold the scene, unless a live session needs it to keep stepping.
-    const panelHolds = helpHeld && !active.runsBehindPanels;
+    const panelHolds = (helpHeld || BL.arcadeLive.browsing && active.id !== "arcade") && !active.runsBehindPanels;
     if (panelHolds) dt = 0;
     if (!transition) holdInput(!!cabinetView.held);
     const sceneDt = cabinetView.held ? 0 : dt;
@@ -917,7 +954,7 @@
       positionDebugNext = now + 100;
       updatePositionDebug(false);
     }
-    if (!helpHeld) agentPlay.update(sceneDt);
+    if (!helpHeld && !BL.arcadeLive.browsing) agentPlay.update(sceneDt);
     updateWorldClock(now);
     // The view is final now: judge the driven heads from it, whatever moved it after the pilot did (pilot.js `settle`).
     if (!transition && firstPlayable) BL.gameplayCapture.prepare(active, sceneCanvas, renderer, activeMeshRigs, dt);
@@ -957,6 +994,9 @@
       openCurtain();
     }
     if (!drawn && renderer.failure && !params.has("canvas2d")) {
+      if (reopening) return;
+      reopening = true;
+      if (renderer.lost && firstLoss()) { location.reload(); return; }
       console.warn("WebGL2 programs failed, reloading with the Canvas 2D fallback", renderer.failure);
       params.set("canvas2d", "1");
       location.replace(`${location.pathname}?${params}${location.hash}`);
@@ -965,6 +1005,7 @@
     active.input.update();
     active.overlay(sceneDt);
     if (!transition && firstPlayable) BL.gameplayCapture.frame(active, sceneCanvas, drawn);
+    if (!transition && firstPlayable) BL.arcadeLive.frame(active, game, drawn, now, openIntro());
     cabinetView.afterDraw();
     if (fade > 0 || transition && transition.instant && !transition.ready) drawFade();
   };
@@ -973,8 +1014,8 @@
   // Longer than this with nothing stepped, and the scene is told its time was skipped (`skipped`).
   const SKIPPED_MS = 2000;
   const skipTime = (now) => { if (now - lastTime > SKIPPED_MS && active && !transition && active.skipped) active.skipped(); };
-  // A hidden page draws nothing, but a scene in a live game (`runsHidden`) is stepped on, HIDDEN_STEP_MS apart, by a
-  // worker's clock (hidden-clock-worker.js), or the page's own timer where there is none, which browsers slow down.
+  // A hidden live drone still needs the scene, public checks and renderer. Other live games
+  // (`runsHidden`) only step simulation. Both share the worker clock or a slower page timer.
   const HIDDEN_STEP_MS = 50;
   let hiddenWorker = null, hiddenTimer = 0;
   const stopHidden = () => {
@@ -984,23 +1025,35 @@
     hiddenWorker = null;
   };
   const stepHidden = () => {
-    if (!document.hidden || !active || transition || helpHeld && !active.runsBehindPanels || !active.runsHidden) return;
+    if (!document.hidden || !active) return;
+    const drone = BL.gameplayCapture.liveDrone;
+    if (!drone && !("runsHidden" in active)) return stopHidden();
+    if (transition || !drone && (helpHeld && !active.runsBehindPanels || !active.runsHidden)) return;
     const now = performance.now();
+    if (drone && !frameDue(now, Math.max(HIDDEN_STEP_MS, frameInterval()))) return;
     skipTime(now);
     let left = Math.min(SKIPPED_MS, now - lastTime) / 1e3;
     lastTime = now;
     try {
-      for (; left > 1e-4; left -= 0.1) {
-        const dt = Math.min(0.1, left);
-        time.scene += dt;
-        active.update(dt, time.scene, now);
+      if (drone) {
+        BL.chatCall.hiddenTick();
+        step(Math.min(.05, left), now);
+      } else {
+        for (; left > 1e-4; left -= 0.1) {
+          const dt = Math.min(0.1, left);
+          time.scene += dt;
+          active.update(dt, time.scene, now);
+        }
       }
       frameErrors = 0;
-    } catch (error) { if (++frameErrors === 1) reportError(error); }
+    } catch (error) {
+      if (drone) BL.gameplayCapture.pause();
+      if (++frameErrors === 1) reportError(error);
+    }
   };
   const startHidden = () => {
     stopHidden();
-    if (!active || !("runsHidden" in active)) return;
+    if (!active || !BL.gameplayCapture.liveDrone && !("runsHidden" in active)) return;
     const url = window.BL.hiddenClock && window.BL.hiddenClock.url;
     const own = () => { stopHidden(); hiddenTimer = setInterval(stepHidden, HIDDEN_STEP_MS); };
     if (!url || typeof Worker !== "function") { own(); return; }
@@ -1061,6 +1114,13 @@
       e.stopImmediatePropagation();
       if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
         e.preventDefault();
+        // Dismissing the hockey card commits a seat. Escape leaves the
+        // table, and a pending or already confirmed seat cannot start again.
+        if (intro.dataset.intro === "hockey") {
+          const ready = intro.querySelector(".game-intro-go");
+          if (e.key === "Escape" || ready.hidden) { intro.querySelector('[data-action="leave"]').click(); return; }
+          if (ready.disabled || e.repeat) return;
+        }
         intro.hidden = true;
       }
       return;
@@ -1084,8 +1144,7 @@
     if (e.shiftKey && rightShift
       && !e.metaKey && !e.ctrlKey && (e.key === "R" || e.key === "r")) {
       e.preventDefault();
-      game.resetAll();
-      location.reload();
+      gameMod.requestReset(game, window.BL.hud);
       return;
     }
     // With voice off, M retains the environment shortcut outside focused UI.
@@ -1324,7 +1383,7 @@
   // Run boot from a task after the first frame so the leaf curtain is on screen, not the previous page.
   let destroyed = false;
   const bootBuildController = new AbortController();
-  // On where `npm run site` packaged the terrain Worker and the device keeps the hub (`TERRAIN_CACHE`).
+  // Asked where `npm run site` packaged the terrain Worker; its description names this build.
   const terrainController = TERRAIN_CACHE ? new AbortController() : null;
   // Its chunk downloads beside the account lookup and the first frame, not after them; boot's own load below takes
   // the same request, or retries a failed one.
@@ -1345,8 +1404,8 @@
         await BL.terrainCache.prepare(terrainOptions, first.id, terrainController.signal);
         // On a cold hub visit the Worker can build the ground while this
         // thread prepares the other islands, collision trees and costumes.
-        if (first === scenes.hub && ctx.renderer.kind === "webgl2" && BL.terrainCache.stats.lastSource === "miss") {
-          terrainFill = BL.terrainCache.fill(terrainController.signal, true)?.then(() => true, () => false);
+        if (TERRAIN_WORKER && first === scenes.hub && ctx.renderer.kind === "webgl2" && BL.terrainCache.stats.lastSource === "miss") {
+          terrainFill = BL.terrainCache.fill(terrainController.signal)?.then(() => true, () => false);
         }
       } catch { /* A rejected opt-in build uses the ordinary path unless this page was destroyed. */ }
       if (destroyed) { models.release(first.id, []); return; }
@@ -1487,20 +1546,25 @@
       try { minimap.update(performance.now(), true); }
       catch (error) { reportError(error); }
     }
-    if (terrainController && window.BL.terrainCache?.stats.lastSource === "miss") fillTerrain();
+    saveTerrain();
   };
-  // After a cache miss the island was built here as usual; at idle, never during a transition, the Worker builds the
-  // snapshot and stores it for the next visit. Nothing waits on it, and nothing happens without a miss to fill.
-  const fillTerrain = () => {
+  // An island built on this page is stored at idle, never during a transition, for the next boot or the hub's return.
+  // True when that will happen.
+  const saveTerrain = () => {
+    if (!TERRAIN_CACHE || !BL.terrainWorker) return false;
     const idle = typeof window.requestIdleCallback === "function";
     const start = () => {
       if (destroyed) return;
       if (transition) { schedule(); return; }
-      window.BL.terrainCache.fill(terrainController.signal)?.catch(() => {});
+      BL.terrainCache?.save(BL.caves.islandOptions())?.catch(() => {});
     };
     const schedule = () => (idle ? window.requestIdleCallback(start, { timeout: 2000 }) : window.setTimeout(start, 1000));
     schedule();
+    return true;
   };
+  // The outlines' walls are often built after the first picture, so they say when they wait to be saved; so does the
+  // tree of the ground.
+  BL.rockGuides.onBuilt = BL.characterVisibility.ground.onBuilt = saveTerrain;
   window.requestAnimationFrame(() => window.setTimeout(() => boot().finally(() => BL.terrainCache?.discard?.()), 0));
   if (DEBUG) {
     const ooga = {
@@ -1566,6 +1630,7 @@
     window.__ooga = ooga;
   }
   const destroy = () => {
+    window.BL.arcadeLive.dispose();
     cabinetView.dispose();
     arrival.stop();
     pulse.clear();

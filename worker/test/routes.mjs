@@ -8,9 +8,12 @@ import * as db from "../src/db.js";
 import * as socketRoutes from "../src/socket-home.js";
 import * as worldHomes from "../src/world-homes.js";
 import * as revisions from "../src/appearance-revisions.js";
+import { landPilot, visitConsent } from "../src/land/visits.js";
 import * as mainRoom from "../src/main-room.js";
-import { bedroomHost, access as bedroomsEnabled } from "../src/bedroom-features.js";
+import { bedroomHost, access as bedroomsEnabled, personalArt } from "../src/bedroom-features.js";
 import * as bedroomLayouts from "../src/bedroom-layouts.js";
+import { mediaDesk, pilot } from "../src/bedroom-laptop.js";
+import { screenHosting, screenStudy } from "../src/ooga-plus-screen.js";
 import * as outfits from "../src/repository-outfits.js";
 import * as manifest from "../src/ooga-manifest.js";
 import * as highscoreStore from "../src/highscore-store.js";
@@ -24,6 +27,8 @@ import "../../src/js/math.js";
 import "../../src/js/character-baked.js";
 import "../../src/js/character-movements.js";
 import { GAME_KINDS, gameName } from "../src/games.js";
+import { gameObject } from "../src/native/gateway.js";
+import { gamePageStatus } from "../src/native/page.js";
 import * as inspectReport from "../src/inspect-report.js";
 import * as cpuModel from "../src/cpu-model.js";
 import { PAGE } from "../src/inspect-page.js";
@@ -36,6 +41,7 @@ import { announceRename } from "../src/renames.js";
 import { syncChatHosts } from "../src/chat-host-roster.js";
 import { syncRevisionModerators } from "../src/revision-moderators.js";
 import { teamMember } from "../src/poker-hosting.js";
+import * as oogaPlus from "../src/ooga-plus.js";
 import { floorRoom } from "../src/high-rollers.js";
 
 const load = (name, dependencies, exports) => {
@@ -54,7 +60,7 @@ export const TESS_FACTS = { places: ["pile", "factory", "arcade"],
 
 export const routeFixture = ({ cast = [{ handle: "ooga-dev", github_login: "ooga-dev",
   joined_at: "2026-09-01T00:00:00Z", last_commit_at: "2026-10-01T00:00:00Z" }],
-lookup = async () => null, fetcher = async () => { throw new Error("Unexpected network request"); },
+lookup = async () => null, fetcher = async () => { throw new Error("Unexpected network request"); }, sockets = {},
 anthropic = class { constructor() { throw new Error("Unexpected Claude call"); } }, facts = TESS_FACTS } = {}) => {
   const access = load("contributor-access", { CAST_ROWS: cast,
     createOwnedCharacterLookup: (rows) => createOwnedCharacterLookup(rows, lookup) }, ["contributorForEnv", "contributorDecision"]);
@@ -63,13 +69,16 @@ anthropic = class { constructor() { throw new Error("Unexpected Claude call"); }
     "clientIp", "allowed", "sessionToken", "getSessionFromRequest", "getSessionForRemoval", "readBody", "retiredCharacterAsset", "serviceSession", "asPlayer", "asWatcher"]);
   Object.assign(http, socketRoutes, worldHomes);
   const app = load("character-app", {}, ["appConfigured", "appJwt", "appRead", "branchOf", "installUrl", "readFile", "repositoryToken", "writeFile"]);
-  const repos = load("character-repos", { ...revisions, ...http, ...app, excludedContributor, ...manifest, ...outfits, ...mainRoom, ...bedroomLayouts, ...joining, CAST_ROWS: cast }, ["handleCharacterRepos", "characterReposEnabled", "syncOnVisit", "dropRenamed", "dropFiles", "dropUnnamed", "publishedDigests", "forgetFiles", "invalidateFiles", "announce", "withdrawAll", "withdrawalStatements", "previewRepositoryCharacter"]);
+  const repos = load("character-repos", { ...revisions, ...http, ...app, excludedContributor, ...manifest, ...outfits, ...mainRoom, ...bedroomLayouts, bedroomHost, personalArt, mediaDesk, pilot,
+    screenHosting, screenStudy, ...joining, CAST_ROWS: cast }, ["handleCharacterRepos", "characterReposEnabled", "syncOnVisit", "dropRenamed", "dropFiles", "dropUnnamed", "publishedDigests", "forgetFiles", "invalidateFiles", "announce", "withdrawAll", "withdrawalStatements", "previewRepositoryCharacter"]);
   const auth = load("auth", { ...cookies, ...crypto, ...db, ...http, ...joining, ...repos, revokeChats, fetch: fetcher }, ["handleAuth"]);
   const moderation = load("character-moderation", { ...revisions, ...mainRoom, ...http, ...db, ...repos, ...joining, teamMember, revokeChats, CAST_ROWS: cast }, ["canBan", "handleCharacterModeration", "pruneCharacterReports"]);
-  const summaries = load("game-summaries", { ...http, GAME_KINDS, gameName, floorRoom }, ["handleGameSummaries", "createGameSummaries", "forgetGameAccounts", "keptSeat", "SUMMARY_MAX_AGE"]);
+  const summaries = load("game-summaries", { ...http, GAME_KINDS, gameName, floorRoom, stubOf: gameObject }, ["handleGameSummaries", "createGameSummaries", "forgetGameAccounts", "keptSeat", "SUMMARY_MAX_AGE"]);
   const reviewNotices = load("review-notices", http, ["handleGithubWebhook", "handleReviews", "createWebhookHandler", "createReviewsHandler", "pruneReviewNotices", "storeNotice", "noticeFrom", "mergedFrom", "signedBy", "RETAIN", "CAP", "MERGED_BASE", "retainNoticeStatements", "bedroomNotice", "pushNoticeToRoom"]);
   const bedrooms = load("bedroom-access", { bedroomHost, bedroomsEnabled, ...socketRoutes, ...mainRoom, ...bedroomLayouts, ...http, ...reviewNotices }, ["handleBedroom", "bedroomAccess", "bedroomOf", "knockRoom"]);
-  const api = load("api", { bedroomsEnabled, refreshBedroomAccess: mainRoom.refreshBedroomAccess, ...bedrooms, ...cookies, ...db, ...http, ...equipmentModel, ...repos, ...joining, canBan: moderation.canBan, teamMember, announceRename, turnConfigured, GAME_KINDS, revokeChats, ...summaries }, ["handleApi"]);
+  // Only the library fixtures need the real generated cast for source checks.
+  const handleDesigns = async (...args) => (await import("../src/ooga-design-library.js")).handleDesigns(...args);
+  const api = load("api", { handleDesigns, bedroomsEnabled, refreshBedroomAccess: mainRoom.refreshBedroomAccess, ...bedrooms, ...cookies, ...db, ...http, ...equipmentModel, ...repos, ...joining, canBan: moderation.canBan, teamMember, ...oogaPlus, announceRename, turnConfigured, GAME_KINDS, revokeChats, ...summaries }, ["handleApi"]);
   const equipment = load("equipment", { ...http, ...crypto, ...equipmentModel, equipmentHatArchive, equipmentHats, equipmentWardrobe }, ["handleEquipment", "handleEquipmentCatalog", "handleEquipmentHat", "handleWardrobeCatalog", "createEquipmentHandler"]);
   const donations = load("donations", http, ["handleDonations"]);
   const tess = load("tess", { ...http, Anthropic: anthropic, FACTS: facts, RULES }, ["handleTess", "pruneTess", "ask", "RESERVE"]);
@@ -82,11 +91,12 @@ anthropic = class { constructor() { throw new Error("Unexpected Claude call"); }
   const worldReport = load("world-report", {}, ["WORLD_NAME", "worldReporter"]);
   const world = load("world", { ...http, ...inspectReport, ...cpuModel, ...worldReport }, ["handleWorld", "createWorldHandler", "handleWorldLive", "createWorldLiveHandler",
     "answerFor", "REFRESH_MS", "LIVE_MS", "EMPTY_MS", "RETRY_S"]);
-  const travel = load("land-travel", { ...http, ...crypto, ...revisions }, ["handleLandTravel", "landPilot", "landAppearance"]);
-  const { LandSessions } = load("land-sessions", { ...travel, ...joining, ...equipmentModel, equipmentWardrobe,
+  const travel = load("land-travel", { ...http, ...crypto, ...revisions, landPilot, visitConsent }, ["handleLandTravel", "landAppearance"]);
+  const { LandSessions } = load("land-sessions", { ...travel, ...joining, ...equipmentModel, equipmentWardrobe, landPilot, visitConsent,
     WorkerEntrypoint: class { constructor(ctx, env) { this.env = env; } } }, ["LandSessions"]);
+  const { closedGame } = load("closed-game", sockets, ["closedGame"]);
   const main = load("index", {
-    ...travel,
+    ...travel, gameObject, gamePageStatus, closedGame,
     syncChatHosts: env => syncChatHosts(env, fetcher),
     syncRevisionModerators: (env, at) => syncRevisionModerators(env, at, fetcher),
     ...http, ...db, ...auth, ...api, ...repos, ...moderation, ...equipment, ...donations, ...tess, ...highscores, ...replays, ...replayStore, ...plays, ...reports, ...reviewNotices, ...inspect, ...world, ...summaries, inspectEdge: inspectReport.inspectEdge, gameName, GAME_KINDS }, ["worker"]);

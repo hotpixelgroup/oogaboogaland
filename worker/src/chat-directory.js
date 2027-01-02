@@ -6,17 +6,25 @@
 // `startChat` is the one way a chat begins, shared by the island's route and the bridge (chats.js): the title through
 // the island's own chat policy, a free place in the directory (at most CHATS_MAX, one a host, a start a host every
 // START_GAP_MS), then the chat's own object opened. A chat that cannot open is taken back out of the list.
+// The pilots quote separate voice and gameplay allowances and remember the starter across changes of host.
 
 import { DurableObject } from "cloudflare:workers";
 import { CHAT_ID, CHAT_TITLE_MAX, chatName, DIRECTORY_NAME, isChatLand, restoredMode } from "./audience.js";
 import { ID } from "./audience-model.js";
 import { hostAccess } from "./chat-host-roster.js";
+import { offerMedia, releaseMedia } from "./ooga-plus-voice.js";
 import "../../src/js/chat-policy.js";
 
-export const CHATS_MAX = 20;
+export const { CHATS_MAX } = globalThis.BL.chatPolicy;
+export const STREAMS_MAX = 2;
 export const START_GAP_MS = 5 * 60 * 1000;
 const STARTS_KEPT = 256;
 const WINDOW_MS = 60000, PER_ACCOUNT = 4, LOOKUPS = 60;
+const streamsFull = (chats) => {
+  let live = 0;
+  for (const c of chats.values()) if (c.zone === "live" && ++live >= STREAMS_MAX) return true;
+  return false;
+};
 
 const refuse = (code, extra = {}) => ({ ok: false, code, ...extra });
 const count = (n) => Number.isSafeInteger(n) && n >= 0 ? n : 0;
@@ -57,7 +65,7 @@ export class ChatDirectory extends DurableObject {
   }
 
   // Both apps use the validated session's numeric GitHub ID. Read the latest decision for each new start.
-  async authorize(host) {
+  async authorize(host, entry, existing = null) {
     const id = Number(host.slice(3));
     if (!Number.isSafeInteger(id) || id <= 0 || host !== "gh:" + id) return refuse("capability_required");
     if (this.checking.has(id) || this.checking.size >= 32) return refuse("rate_limited", { retryable: true });
@@ -70,6 +78,14 @@ export class ChatDirectory extends DurableObject {
     this.checking.add(id);
     try {
       await this.ctx.storage.put("attempts", this.attempts);
+      if (entry?.zone === "live" && this.env.OOGA_PLUS_LIVE === "1")
+        return await offerMedia(this.env, id, entry, existing);
+      // A Chat-only principal without an island player retains the private roster path.
+      if (entry?.zone === "none" && this.env.OOGA_PLUS_CHAT === "1" && this.env.VOICE_HOSTING) {
+        const player = await this.env.DB.prepare("SELECT 1 FROM players WHERE id = ?").bind(id).first();
+        if (player) return await offerMedia(this.env, id, entry);
+        if (!entry.bridge) return refuse("capability_required");
+      }
       const allowed = await hostAccess(this.env.DB, id, Date.now());
       if (allowed === null) return refuse("unavailable", { retryable: true });
       return allowed === 1 ? null : refuse("capability_required");
@@ -78,26 +94,59 @@ export class ChatDirectory extends DurableObject {
     } finally { this.checking.delete(id); }
   }
 
-  /** Room for a new chat: `{ id, title, zone, host, hostInfo }`, already checked by `startChat`. */
+  /** Room for a new chat: `{ id, title, zone, host, hostInfo, open }`, already checked by `startChat`. */
   async start(entry, now = Date.now()) {
     if (!entry || !CHAT_ID.test(entry.id) || !isChatLand(entry.zone) || !ID.test(entry.host) || typeof entry.title !== "string") return refuse("malformed");
     const info = hostInfo(entry.hostInfo);
     if (!info) return refuse("malformed");
     // Check again after D1 answers. Another account may have claimed the last stream meanwhile.
     const unavailable = () => {
-      for (const c of this.chats.values()) if (c.host === entry.host) return refuse("already_hosting");
-      if (entry.zone === "live" && [...this.chats.values()].filter((c) => c.zone === "live").length >= 2) return refuse("streams_full");
+      for (const c of this.chats.values()) if (c.host === entry.host || c.starter === entry.host) return refuse("already_hosting");
+      if (entry.zone === "live" && streamsFull(this.chats)) return refuse("streams_full");
       if (this.chats.size >= CHATS_MAX) return refuse("chats_full", { retryable: true });
       const last = this.starts.get(entry.host) || 0;
       if (now - last < START_GAP_MS) return refuse("rate_limited", { retryable: true, retryAfter: Math.ceil((last + START_GAP_MS - now) / 1000) });
     };
-    const denied = unavailable() || await this.authorize(entry.host) || unavailable();
-    if (denied) return denied;
+    const decision = unavailable() || await this.authorize(entry.host, entry);
+    if (decision && !decision.voice) return decision;
+    const voice = decision?.voice, denied = unavailable();
+    if (denied) {
+      if (voice) await releaseMedia(this.env, voice);
+      if (decision?.video) await releaseMedia(this.env, decision.video);
+      return denied;
+    }
     this.starts.set(entry.host, now);
     for (const [id, at] of this.starts) if (now - at >= START_GAP_MS || this.starts.size > STARTS_KEPT) this.starts.delete(id);
-    this.chats.set(entry.id, { id: entry.id, title: entry.title, zone: entry.zone, host: entry.host, hostInfo: info, startedAt: now, speakers: 0, listeners: 0 });
+    this.chats.set(entry.id, { id: entry.id, title: entry.title, zone: entry.zone, host: entry.host, hostInfo: info, open: entry.open === true, startedAt: now, speakers: 0, listeners: 0 });
+    if (voice) this.chats.get(entry.id).starter = entry.host;
     await this.keep();
-    return { ok: true };
+    return decision || { ok: true };
+  }
+
+  // An existing chat needs a stream slot, never a new chat or another start cooldown.
+  async reserveLive(id, host, voice, streamReset) {
+    const chat = this.chats.get(id);
+    const check = () => {
+      if (!chat || this.chats.get(id) !== chat || chat.host !== host) return refuse("host_required");
+      if (chat.zone !== "none") return refuse("already_connected");
+      if (streamsFull(this.chats)) return refuse("streams_full");
+    };
+    // A role handover cannot authorize use of another account's allowance.
+    // An existing session has one payer across both actions.
+    if (this.env.OOGA_PLUS_LIVE === "1") {
+      if (!voice) return refuse("unavailable");
+      if (host !== "gh:" + voice.id) return refuse("starter_required");
+    }
+    const decision = check() || await this.authorize(host, { zone: "live", streamReset }, voice);
+    if (decision && !decision.video) return decision;
+    const denied = check();
+    if (denied) {
+      if (decision?.video) await releaseMedia(this.env, decision.video);
+      return denied;
+    }
+    chat.zone = "live";
+    await this.keep();
+    return decision || { ok: true };
   }
 
   /** A chat's counts and its host now (the host may have changed); a chat not listed is not added back. */
@@ -152,7 +201,7 @@ export class ChatDirectory extends DurableObject {
 
 /**
  * Start a chat for `host` (`{ id, login, display, character }`, the signed-in account): the title and
- * zone checked, a place in the directory, then the chat's own object opened. `{ ok, chat }` or `{ ok: false, code }`.
+ * zone checked, a place in the directory, then the chat's own object opened. `{ ok, allowance }`, `{ ok, chat }` or `{ ok: false, code }`.
  */
 export const startChat = async (env, host, body, island = false) => {
   if (!env.CHATS || !env.AUDIENCE) return refuse("unavailable", { retryable: true });
@@ -163,11 +212,21 @@ export const startChat = async (env, host, body, island = false) => {
   const id = newChatId();
   const info = { login: host.login, display: host.display || host.login, character: host.character || null };
   const directory = env.CHATS.getByName(DIRECTORY_NAME);
-  const placed = await directory.start({ id, title, zone: body.zone, host: host.id, hostInfo: info });
-  if (!placed.ok) return placed;
+  const entry = { id, title, zone: body.zone, host: host.id, hostInfo: info, open: body.open === true };
+  const placed = await directory.start({ ...entry, bridge: !island,
+    streamReset: Number.isSafeInteger(body.streamReset) ? body.streamReset : null,
+    voiceReset: Number.isSafeInteger(body.voiceReset) ? body.voiceReset : null });
+  if (!placed.ok || placed.allowance) return placed;
   let opened;
-  try { opened = await env.AUDIENCE.getByName(chatName(id)).open({ id, title, zone: body.zone, host: host.id, hostInfo: info }); } catch { opened = null; }
-  if (!opened || !opened.ok) { await directory.end(id); return refuse("unavailable", { retryable: true }); }
+  try { opened = await env.AUDIENCE.getByName(chatName(id)).open({ ...entry, voice: placed.voice, video: placed.video, linkSpeakers: body.linkSpeakers !== false }); } catch { opened = null; }
+  if (!opened || !opened.ok) {
+    // An unanswered open could have reached the sender. Keep that window bounded
+    // by its deadline. Only an explicit refusal permits immediate reuse.
+    if (placed.voice && opened?.ok === false) await releaseMedia(env, placed.voice);
+    if (placed.video && opened?.ok === false) await releaseMedia(env, placed.video);
+    await directory.end(id);
+    return refuse("unavailable", { retryable: true });
+  }
   return { ok: true, chat: { id, title, zone: body.zone } };
 };
 

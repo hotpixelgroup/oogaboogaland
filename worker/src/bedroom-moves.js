@@ -51,11 +51,15 @@ export const applyEdit = async (room, effect) => {
   const { replacedKeys, key, parts, items, slot } = effect;
   const gates = room.bedrooms;
   if (replacedKeys) {
-    for (const key of replacedKeys) clear(room, key);
+    for (const key of replacedKeys) {
+      room.laptop?.close(key);
+      clear(room, key);
+    }
     await gates?.refresh();
     for (const key of replacedKeys) replaced(room, key);
     return;
   }
+  if (parts) room.laptop?.close(key);
   if (parts && gates) {
     const r = gates.rooms.get(key);
     if (r) {
@@ -65,6 +69,9 @@ export const applyEdit = async (room, effect) => {
       });
       if (affected.length) clear(room, key, affected);
     }
+    // A refresh releases seats on the old revision. Move the affected
+    // sitters first, then pin the next share to the committed layout.
+    if (room.laptop) await gates.refresh();
   }
   // Even deleting an inactive slot changes the circuit's version.
   room.refreshBedroomLighting?.(key, false);
@@ -112,10 +119,12 @@ export const commit = async (room, id, body, effect = {}) => {
         occupied(room, key, id)) return null;
   }
   const laptop = pilot(room.env, id);
-  const write = () => editLayout(room.env.DB, id, { ...body, action: operation }, laptop, personalArt(room.env));
+  const write = () => editLayout(room.env.DB, id, { ...body, action: operation }, laptop, personalArt(room.env), room.env);
   const state = placing && interiors ? await interiors.withLayoutEdit(room, key, items, write) : await write();
   if (!state) return null;
-  const live = !state.retained && state.active === body.index;
+  // An earlier edition shares its file's physical circuit and seat index.
+  const active = state.slots[state.active].linked ?? state.active;
+  const live = !state.retained && active === body.index;
   const replacing = operation === "select" || operation === "restore" || operation === "resolve" && live;
   effect.key = key;
   if (replacing) effect.replacedKeys = [key];
@@ -129,7 +138,7 @@ export const commit = async (room, id, body, effect = {}) => {
       parts.push(...footprint(id, placed[id] || initial[id], slot.base, simple));
     effect.parts = parts;
     effect.items = items;
-  } else if (operation === "delete" && body.index <= state.active) effect.slot = state.active;
+  } else if (operation === "delete" && body.index <= active) effect.slot = active;
   await applyEdit(room, effect);
   return state;
 };

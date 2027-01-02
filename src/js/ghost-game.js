@@ -995,6 +995,11 @@
       hud.show(st !== ST.IDLE && st !== ST.GATHER);
       drawLobby(t);
       if (st === ST.IDLE) { bannerKey = -1; return; }
+      if (st === ST.ACTIVE || st === ST.BOSS) {
+        let enemies = sim.alive() + sim.brutesAlive();
+        for (let i = 0; i < sim.lings.length; i++) if (sim.lings[i].on && !sim.lings[i].dying) enemies++;
+        hud.wave(S.round, SIM.ROUNDS.length, enemies, RIFLE_WORDS[rifleTier()] || "Blaster", st === ST.BOSS);
+      } else hud.wave(0);
       const bossShow = st === ST.BOSS && S.bossOn;
       hud.boss(bossShow ? S.bossHp / Math.max(1, S.bossMax) : -1);
       const secs = st === ST.COUNTDOWN || st === ST.BREAK ? Math.max(0, Math.ceil((S.endsAt - t) / 1000)) : 0;
@@ -1104,7 +1109,7 @@
         row.name = nameOf(q.id); row.foes = q.foes; row.points = q.kills;
         if (n < 3) { const top = PODIUM_ROWS[n]; top.cave = caveOf(q.id); top.name = row.name; top.points = q.kills; }
       }
-      hud.results(`${S.kills} ghosts busted`, PODIUM_ROWS, RESULT_ROWS, n);
+      hud.results(`${S.kills} points`, PODIUM_ROWS, RESULT_ROWS, n);
     };
 
     // ---------- the hunters' lanterns ----------
@@ -2333,7 +2338,8 @@
       if (slot >= 0 && !viewHeld) { viewHeld = true; downYaw = 0; specId = nextStanding(0); hub.holdView(true); }
       else if (slot < 0 && viewHeld) { viewHeld = false; hub.holdView(false); }
       if (slot >= 0) { watch(slot, dt); if (groundView) groundView.push(); }
-      hud.spectate(slot >= 0, specId ? nameOf(specId) : "Nobody left standing", !!specId);
+      // The fight over, its banner or its results say so in place of whom they watch.
+      hud.spectate(slot >= 0 && S.state < ST.VICTORY, specId ? nameOf(specId) : "Nobody left standing", !!specId);
     };
 
     // ---------- watching while down ----------

@@ -6,6 +6,7 @@ import { syncRevisionModerators } from "../src/revision-moderators.js";
 import { routeFixture } from "./routes.mjs";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
@@ -92,7 +93,11 @@ const repository = (t, { bucket = false } = {}) => {
     if (path === "/user/501") return Response.json({ id: 501, login: "Newcomer", type: "User" });
     if (path.startsWith("/repos/")) state.discovery = path;
     if (path.endsWith("/commits/HEAD")) return init.headers["if-none-match"] === `"${sha()}"` ? new Response(null, { status: 304 }) : new Response(sha());
-    if (path.endsWith("/ooga.json")) { state.onManifest?.(); return new Response(JSON.stringify({ standard: 1, characters: state.names || ["newcomer"] })); }
+    if (path.endsWith("/ooga.json")) {
+      state.onManifest?.();
+      return Response.json({ standard: state.book ? 2 : 1, characters: state.names || ["newcomer"], pets: state.book && true });
+    }
+    if (path.endsWith("/pets/pets.json") && state.book) return Response.json(state.book);
     if (path.endsWith("/character.json")) return new Response(state.text);
     return Response.json({ id: 77, full_name: "Newcomer/ooga-characters", private: !!state.private, visibility: state.private ? "private" : "public",
       owner: { type: "User", id: state.ownerId ?? 501, login: "Newcomer" } });
@@ -908,12 +913,15 @@ test("rule: a newcomer's own character is asked for again when the room returns,
 
 test("rule: a private hide and a missed quarantine survive deferred loads and reconnect independently", async () => {
   const handle = "newcomer", body = character(handle), digest = hash(body), ownerKey = "1".repeat(32);
-  const row = { handle, digest, ownerKey, revision: "a".repeat(64), pets: null, movements: null };
+  const loop = [[0,0,0,0], [2,3,1,4], [0,0,0,0], [-1,0,1,0]];
+  const movements = JSON.stringify({ format: 1, idleSeconds: 6, idle: loop, walk: loop, run: loop });
+  const row = { handle, digest, ownerKey, revision: "a".repeat(64), pets: null, movements };
+  let now = Date.now();
   let list = { characters: [row], revoked: [] };
   const page = async (storage = new Map(), remote = false, gates = null) => {
     const queries = [];
     let notice, connect, poll, reads = 0;
-    const context = createContext({ crypto, TextDecoder, TextEncoder, AbortController, AbortSignal,
+    const context = createContext({ crypto, TextDecoder, TextEncoder, AbortController, AbortSignal, Date: { now: () => now },
       localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
       setTimeout: (fn, ms, ...args) => queueMicrotask(() => fn(...args)), setInterval: fn => { poll = fn; },
       fetch: async url => {
@@ -930,7 +938,7 @@ test("rule: a private hide and a missed quarantine survive deferred loads and re
     context.BL = { models: { templateFor() {}, forgetBaked() {}, forgetCharacter() {} },
       net: { remotes: new Map(), ownCharacter: () => ({ handle: "wearer" }), subscribe: fn => { connect = fn; }, subscribeCharacters: fn => { notice = fn; } } };
     const load = name => runInContext(readFileSync(new URL(`../../src/js/${name}.js`, import.meta.url), "utf8"), context);
-    for (const name of ["math", "contributor-identities", "characters", "character-baked", "character-loads"]) load(name);
+    for (const name of ["math", "contributor-identities", "characters", "character-baked", "character-loads", "character-movements"]) load(name);
     const { characters, characterBaked } = context.BL;
     if (!remote) characters.add(JSON.parse(body).character);
     const deferred = () => characterBaked.publishDeferred(handle, "/art/body.json", digest);
@@ -962,14 +970,44 @@ test("rule: a private hide and a missed quarantine survive deferred loads and re
   list = { characters: [row], revoked: [] };
   const player = await page(new Map(), true), requests = player.queries.length;
   assert.equal(player.current().digest, digest);
+  // The last publication lookup can be old even when undo follows hide immediately.
+  const baked = player.current().baked, readsBefore = player.reads(), seen = [];
+  const stop = player.live.subscribe(name => seen.push([name, !!player.current().filtered]));
+  now += 120000;
   for (const hide of [true, false]) {
     player.live.setHidden(handle, hide);
+    assert.equal(player.current().baked, hide ? undefined : baked);
+    assert.equal(player.live.movements(baked)?.idleSeconds, hide ? undefined : 6);
+    assert.equal(player.live.observedRevision(handle), hide ? undefined : row.revision);
+    assert.equal(player.lane.stats().bodies, 1, "hidden downloads still count against the budget");
     await player.settle();
     player.live.meet(handle); // remote-players renews the body in place
     await player.settle();
     assert.equal(!!player.current().filtered, hide);
     assert.equal(player.queries.length, requests);
   }
+  stop();
+  assert.deepEqual(seen, [[handle, true], [handle, false]]);
+  assert.equal(player.reads(), readsBefore);
+  player.live.setHidden(handle, true);
+  list.characters = [{ ...row, revision: "d".repeat(64), movements: null }];
+  player.signal();
+  await player.settle();
+  player.live.setHidden(handle, false);
+  assert.equal(player.current().baked, baked, "a movement-only change can reuse the body");
+  assert.equal(player.live.movements(baked), undefined, "restore follows the latest approved actions");
+  assert.equal(player.live.observedRevision(handle), list.characters[0].revision);
+  list.characters = [row];
+  const hidden = await page(new Map(), true);
+  hidden.live.setHidden(handle, true);
+  list = { characters: [], revoked: [{ handle, revision: row.revision }] };
+  hidden.signal();
+  hidden.live.setHidden(handle, false);
+  assert.ok(hidden.current().filtered, "restore waits for a pending moderation decision");
+  await hidden.settle();
+  assert.ok(hidden.current().filtered);
+  assert.equal(hidden.lane.stats().bodies, 0);
+  list = { characters: [row], revoked: [] };
   // The response bytes for this replacement do not pass its digest check.
   // The older body remains until the server rules out earlier fallbacks.
   const replacement = { ...row, digest: hash("other"), revision: "c".repeat(64) };
@@ -998,6 +1036,15 @@ test("rule: a private hide and a missed quarantine survive deferred loads and re
   assert.equal(again.reads(), 0);
   assert.deepEqual(again.queries, b.queries, "startup never requests the visitor's hide list");
   const budget = b.lane.stats().limits, filler = {};
+  const limited = await page(new Map(), true);
+  limited.live.setHidden(handle, true);
+  limited.lane.measure(filler, { bytes: budget.bytes, faces: 1, verts: 1 });
+  assert.ok(limited.lane.admit("other", filler), "a hidden download yields even to an offscreen body");
+  assert.ok(!limited.lane.isParked(handle));
+  limited.lane.forget("other");
+  limited.live.setHidden(handle, false);
+  await limited.settle();
+  assert.equal(limited.current().digest, digest);
   b.lane.measure(filler, { bytes: budget.bytes, faces: 1, verts: 1 });
   guarded.lane.measure(filler, { bytes: budget.bytes, faces: 1, verts: 1 });
   assert.ok(guarded.lane.admit("wearer", filler));
@@ -1278,19 +1325,40 @@ test("rule: rejected files spend validation allowance and exhaustion still permi
 });
 
 test("regression: a superseded sweep still announces its committed body and receipt", async t => {
-  const { DB, env, me, told } = repository(t);
+  const { DB, env, me, told, state, get } = repository(t);
+  state.book = { format: 1, active: "original", sizes: { original: 100 } };
   const batch = DB.batch, notices = [];
-  DB.batch = async statements => {
+  const supersede = async statements => {
     if (statements[0].sql.includes("UPDATE character_repos SET repo_id")) {
       DB.batch = batch;
       await syncRepository(env, me, { force: true });
     }
     return batch(statements);
   };
+  DB.batch = supersede;
   const result = await syncRepository(env, me, { notify: (_env, _id, notice) => notices.push(notice) });
   assert.equal(result.changes.length, 1);
   assert.deepEqual(told.map(row => row.digest), [result.changes[0].digest, result.changes[0].digest]);
   assert.equal(notices.length, 1);
+
+  // The newer read sees the same book and sends no second notice.
+  Object.assign(env, { OOGA_PLUS_BODIES: "1", OOGA_PLUS_PETS: "1", OOGA_PLUS_LIBRARY: "1",
+    DESIGN_LIBRARY: { version: 1, bytes: 2097152 } });
+  const paired = JSON.parse(state.text);
+  paired.nodes[paired.parts.dog].position[0] += 0.01;
+  const text = JSON.stringify(paired), digest = createHash("sha256").update(text).digest("hex");
+  DB.raw.prepare(`INSERT INTO ooga_body_worn(player_id,handle,digest,body,data,model_digest,pet_digest)
+    VALUES(?, 'newcomer', ?, ?, ?, ?, ?)`).run(me.id, digest, paired.body, gzipSync(text), result.changes[0].digest, digest);
+  state.head++;
+  state.book.sizes.original = 95;
+  told.length = 0;
+  DB.batch = supersede;
+  const update = await syncRepository(env, me);
+  assert.match(update.error, /changed during publication/);
+  assert.deepEqual(told.map(row => row.digest), [digest, digest]);
+  assert.equal((await get("/api/characters/published/json/" + digest)).status, 200);
+  const list = await (await get("/api/characters/published?handles=newcomer&movements=1")).json();
+  assert.equal(JSON.parse(list.characters[0].pets).sizes.original, 95);
 });
 
 test("regression: shared uploads survive a losing sweep and a push cannot supersede the forced read", async t => {

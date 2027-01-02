@@ -131,24 +131,34 @@
   /** Every Commons line out of the list at once, timers and words and all (a sign-out clears this page's transcript). */
   const clearChat = () => { for (let i = logLive.length - 1; i >= 0; i--) if (logLive[i].chat) logDrop(logLive[i]); };
   // Page-owned recovery stays through scene visits, beside ordinary toasts such as payment notices.
-  let reloadOffered = false;
-  const offerReload = (message = "Ooga Booga Land was updated") => {
-    if (reloadOffered) return;
-    reloadOffered = true;
+  let reloadOffered = 0; // 1 an offer that closes, 2 one that stays
+  // `closes` gives it a × (touch screens show it), where it stands over the play area; the next offer brings it back. An
+  // offer that stays takes the place of one that closes: after a failure it may be the only way out.
+  const offerReload = (message = "Ooga Booga Land was updated", closes = false) => {
+    const rank = closes ? 1 : 2;
+    if (reloadOffered >= rank) return;
+    reloadOffered = rank;
     const box = $("reload-notice"), reload = document.createElement("button");
     reload.type = "button"; reload.className = "link"; reload.textContent = "Reload";
     reload.addEventListener("click", () => location.reload(), { once: true });
     box.replaceChildren(`${message} · `, reload);
+    if (closes) {
+      const hide = document.createElement("button");
+      hide.type = "button"; hide.className = "reload-line-close"; hide.textContent = "×";
+      hide.setAttribute("aria-label", "Put this away");
+      hide.addEventListener("click", () => { box.hidden = true; box.classList.remove("show"); reloadOffered = 0; }, { once: true });
+      box.append(hide);
+    }
     box.hidden = false;
     $("message-stack").append(box);
     box.classList.add("show");
   };
   // A newer version live (deferred.js `stale`): besides the reload above, a line at the foot of every side-panel tab, as
   // Ooga Chat's own (its device line), which moves with its panel between the sheet's windows. Its × hides every copy
-  // until the page reloads; the reload above stays.
+  // until the page reloads; the reload above stays, or on a touch screen until its own ×.
   let updateOffered = false;
   const offerUpdate = () => {
-    offerReload();
+    offerReload(undefined, true);
     if (updateOffered) return;
     updateOffered = true;
     const lines = [];
@@ -750,7 +760,7 @@
     setDetachedView(detachedPreset);
     // A tap on the item in hand switches weapons. Only a mouse hold can attack from here.
     // The touch attack below Jump starts immediately. One pointer owns the press through release or cancellation.
-    let weaponPointer = -1, weaponButton = null, weaponTimer = 0, attacking = false;
+    let weaponPointer = -1, weaponButton = null, weaponTouch = false, weaponTimer = 0, attacking = false;
     const startAttack = () => {
       weaponTimer = 0;
       attacking = true;
@@ -760,13 +770,19 @@
       if (!weaponButton) return;
       const button = weaponButton, pointer = weaponPointer, attack = attacking;
       window.clearTimeout(weaponTimer);
-      weaponPointer = -1; weaponButton = null; weaponTimer = 0; attacking = false;
+      weaponPointer = -1; weaponButton = null; weaponTouch = false; weaponTimer = 0; attacking = false;
       if (button.hasPointerCapture(pointer)) button.releasePointerCapture(pointer);
       if (!actionHandler) return;
       if (attack) actionHandler(cancel ? "weapon-attack-cancel" : "weapon-attack-up");
-      else if (!cancel && canSwitch) actionHandler(el.weapon.dataset.action);
+      else if (!cancel && canSwitch && button === el.weapon) actionHandler(el.weapon.dataset.action);
     };
     let weaponOwner = null, primaryGeometry = null, rifle = false, canSwitch = false, weaponName = "AK-47";
+    // The thumb button under Jump: the driven Ooga's attack, or a gorilla's chest beat.
+    const syncAttack = () => {
+      el.attack.hidden = gorillaEntry ? gorillaCombatEnabled : !weaponOwner;
+      el.attack.textContent = gorillaEntry ? "Beat chest" : rifle ? "Shoot!" : "Hit!";
+      el.attack.setAttribute("aria-label", gorillaEntry ? "Beat chest" : rifle ? "Shoot" : "Hit");
+    };
     let weaponAmmo = -1, weaponLevel = "", weaponFilled = 0;
     let magazineCount = 0, magazineHigh = -1, magazineLow = -1, magazineCanSwap = false;
     let magazineHighReloading = false, magazineLowReloading = false;
@@ -807,9 +823,8 @@
         if (geometry && geometry !== primaryGeometry) renderPrimaryIcon(el.primaryIcon, geometry, BL.characterLegacy.get(cave.traits.name)?.fit?.tallIcon);
         primaryGeometry = geometry;
         el.weapon.dataset.weapon = gun ? "rifle" : "melee";
-        el.weapon.hidden = el.attack.hidden = !owner || !!gorillaEntry;
-        el.attack.textContent = gun ? "Shoot!" : "Hit!";
-        el.attack.setAttribute("aria-label", gun ? "Shoot" : "Hit");
+        el.weapon.hidden = !owner || !!gorillaEntry;
+        syncAttack();
         syncMagazine();
       }
       // Mirror the held AK from the receiver down. The last burst leaves no bananas visible in the magazine.
@@ -903,7 +918,8 @@
       gorillaCombat = combat;
       gorillaCombatEnabled = combatEnabled;
       el.gorillaSmash.hidden = !entry || !combatEnabled;
-      el.weapon.hidden = el.attack.hidden = !weaponOwner || !!entry;
+      el.weapon.hidden = !weaponOwner || !!entry;
+      syncAttack();
       el.jetpack.hidden = !jetpackShown || jetpackBlocked || !!entry;
       syncMagazine();
       setMode(null);
@@ -972,6 +988,10 @@
       };
       for (const key in ids) el[key] = node.querySelector(`[id="${ids[key]}"]`);
       const boardNav = node.querySelector(".board-nav"), boardCenter = node.querySelector(".board-center");
+      // A press on a control hands the keyboard on: to the dialog, whose keys turn its pages, or from a floating window
+      // back to the island, which stays live behind it.
+      const letGo = (control) => { if (floatingId) control.blur(); else node.focus({ preventScroll: true }); };
+      if (floatingId) node.removeAttribute("tabindex"); else node.tabIndex = -1;
       if (floatingId) {
         node.id += `-${floatingId}`;
         for (const child of node.querySelectorAll("[id]")) child.id += `-${floatingId}`;
@@ -1663,7 +1683,7 @@
         const dot = e.target.closest(".board-dot");
         if (!dot || !board) return;
         interactBoard(); finishScreenPointer(true);
-        dot.blur();
+        letGo(dot);
         board.go(+dot.dataset.page);
         updateBoard();
       });
@@ -1671,7 +1691,7 @@
         const button = e.target.closest("[data-action]");
         if (!button) return;
         interactBoard();
-        button.blur();
+        letGo(button);
         if (button.dataset.action === "board-close") closeBoard();
         else if (button.dataset.action === "board-prev") pageBoard(-1);
         else if (button.dataset.action === "board-next") pageBoard(1);
@@ -1836,9 +1856,10 @@
       if (e.type === "pointerdown" || e.type === "pointermove" && (e.buttons & 1)) {
         if (weaponButton || button.hidden) return;
         e.preventDefault(); e.stopPropagation();
-        weaponButton = button; weaponPointer = e.pointerId;
+        weaponButton = button; weaponPointer = e.pointerId; weaponTouch = e.pointerType === "touch";
         if (e.isTrusted && !document.pointerLockElement) button.setPointerCapture(e.pointerId);
-        if (button === el.attack) startAttack();
+        if (button === el.attack && gorillaEntry) { if (actionHandler) actionHandler("gorilla-beat"); }
+        else if (button === el.attack) startAttack();
         else if (e.pointerType === "mouse" && !touch.matches) weaponTimer = window.setTimeout(startAttack, 220);
       } else if (button === weaponButton && e.pointerId === weaponPointer) {
         e.preventDefault(); e.stopPropagation();
@@ -1857,6 +1878,11 @@
       on(button, "lostpointercapture", cancelWeapon);
       on(button, "contextmenu", (e) => e.preventDefault());
     }
+    // A missed button lift must also stop firing, even when the walking thumb stays down.
+    const checkWeaponTouch = (e) => {
+      if (weaponTouch && BL.controls.lostButtonTouch(weaponButton, weaponPointer, e)) finishWeapon(true);
+    };
+    for (const type of ["pointerdown", "touchend", "touchcancel"]) on(window, type, checkWeaponTouch, { capture: true, passive: true });
     on(window, "blur", () => finishWeapon(true));
     on(document, "visibilitychange", () => { if (document.hidden) finishWeapon(true); });
     // The face opens the driven Ooga's Character Profile (profile-island.js; a gorilla's, its Ooga's), where its owner
@@ -2087,6 +2113,9 @@
     // nested Escape actions (for example a board's filter menu).
     on(window, "keydown", (e) => {
       if (e.key !== "Escape" || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      // A customizable select can focus an option in the page. Leave the browser's dismissal
+      // intact and keep this Escape out of the sheet and any enclosing dialog's key handler.
+      if (e.target.matches?.("option, select:is(:open)")) { e.stopImmediatePropagation(); return; }
       if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       // Chat owns IME state and returns focus from its editor to Menu or the full-screen control.
       if (e.target.id === "chat-input") return;
@@ -2286,9 +2315,11 @@
     note.classList.toggle("room-open", !!expanded);
     measureLine(middle[0], den && !den.hidden ? den : $("keep-now"));
     measureLine(middle[1], expanded ? panel : action);
-    measureLine(middle[2], note);
-    measureLine(middle[3], pet);
-    measureLine(middle[4], duel);
+    // Put a selected Ooga above the mic reminder. Invitations and fights alone keep their place.
+    const selected = !$("duel-target").hidden;
+    measureLine(middle[2], selected ? duel : note);
+    measureLine(middle[3], selected ? note : pet);
+    measureLine(middle[4], selected ? pet : duel);
     // Let a long room card scroll before it pushes the notices off the screen.
     if (middle[1].node && middle[1].node === panel) {
       let tail = 0;
@@ -2518,6 +2549,13 @@
   // Each place's face is painted again only when the Ooga in it changes. `clear` takes the rows away with the visit.
   const faceScores = (list) => {
     const pool = [];
+    // The score can stay unchanged through a local hide and restore.
+    const offFaces = BL.characterLive.subscribe(handle => {
+      const key = handle.toLowerCase();
+      for (const r of pool) if (r.cave?.traits.name.toLowerCase() === key) {
+        renderFaceIcon(r.canvas, BL.models.caveman(BL.contributors.traitsFor(handle)), null, 68);
+      }
+    });
     const set = (rows, count = 0) => {
       if (rows === null) { list.hidden = true; return; }
       list.hidden = false;
@@ -2553,7 +2591,7 @@
         }
       }
     };
-    const clear = () => { for (const r of pool) r.li.remove(); pool.length = 0; };
+    const clear = () => { offFaces(); for (const r of pool) r.li.remove(); pool.length = 0; };
     return { set, clear };
   };
   BL.hud = { REFUSALS, tooltipFloor: 0, toastShown, clearToast, chat: chatLine, clearChat, create, renderIcon, renderFaceIcon, renderBodyIcon, faceScores, signLettering, showAccount, openRecipe: showRecipe, showMic, showMicButton, placeMic, showVoices, showLevels, setDonationStats, donationValueText, toast, offerReload, offerUpdate, holdRow, leaveTo, STATE_LABELS, statusFor, voiceWords };

@@ -20,7 +20,7 @@
     const timer = setTimeout(done, 1500);
     pc.addEventListener("icegatheringstatechange", change);
   });
-  const create = (chats, list, make, button, island, signal) => {
+  const create = (chats, list, make, button, island, signal, say, confirmResume) => {
     const { icon, OC_MODES } = BL.chatHosts;
     const liveStatus = island ? "Live" : "Live video";
     const tool = (className, label, ...paths) => {
@@ -30,8 +30,13 @@
       el.setAttribute("aria-label", label);
       return el;
     };
-    const watch = button("foot-button foot-primary", "Watch gameplay"), stop = button("foot-button", "Stop");
-    stop.setAttribute("aria-label", "Stop gameplay");
+    const watch = button("foot-button foot-primary", "Watch gameplay"), stop = button("foot-button hc-stop-stream", "Stop stream");
+    const links = button("foot-button hc-live-links", "Links");
+    links.title = "Manage voice links";
+    links.setAttribute("aria-label", "Voice links");
+    links.setAttribute("aria-haspopup", "dialog");
+    links.setAttribute("aria-expanded", "false");
+    stop.title = "Switch to Voice Only and keep the chat open";
     const again = button("foot-button", "Try again");
     const sound = tool("hc-sound", "Soundscape", "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11",
       "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5");
@@ -39,9 +44,9 @@
     const close = tool("hc-close", "Close gameplay", "M6 6l12 12M18 6L6 18");
     const volume = make("input", "hc-sound-level"), status = make("span", "help"), screen = make("div", "hc-screen");
     const words = make("p", ""), note = make("div", "hc-screen-note", words, again);
-    const row = make("div", "hc-live-controls", status, watch, sound, volume, expand, stop, close);
-    const reminder = make("p", "hc-watch-note", "Watching keeps you in voice chat.");
-    const box = make("section", "hc-gameplay", screen, row, reminder);
+    const reminder = make("p", "hc-watch-note");
+    const row = make("div", "hc-live-controls", make("div", "hc-stream-status", status, reminder), watch, sound, volume, expand, close, links, stop);
+    const box = make("section", "hc-gameplay", screen, row);
     screen.append(note);
     box.hidden = screen.hidden = true;
     if (island) BL.shown.watch("gameplay", box);
@@ -50,43 +55,53 @@
     Object.assign(volume, { type: "range", min: "0", max: "1", step: "0.05", value: "1" });
     volume.setAttribute("aria-label", "Soundscape volume");
     const camera = island && BL.broadcastCamera?.menu(make,button);
-    if (camera) box.append(camera.box);
+    if (camera) {
+      BL.shown.watch("camera", camera.box);
+      box.append(camera.box);
+    }
     list.before(box);
-    let room = null, host = false, peer = null, startId = "", startPlaced = false, localMute = false, globalMute = false;
+    let room = null, host = false, manager = false, peer = null, startId = "", startKey = "", startPlaced = false, localMute = false, globalMute = false;
     let waiting = "", retry = 0, attempts = 0, poor = false, paused = false, full = false, connection = "";
     // `wanted`: this viewer pressed Watch and has not closed it. `halted`: why their picture waits for Try again.
     let wanted = false, halted = "";
+    // A handover or a fresh connection must never inherit the previous host's consent.
+    let consent = false, revision = 0;
     const control = (action, fields) => chats.media(room.id).call("gameplay", { connection, action, ...fields });
     const paint = () => {
-      if (camera) camera.show(!!room && host);
+      if (camera) camera.show(!!room && host && (!!peer || room.chat?.gameplay?.phase !== "live"), !!peer || !!retry);
       box.hidden = !room;
       if (!room) return;
       const game = room.chat?.gameplay, phase = game?.phase || "paused";
       const viewing = !!peer?.video, playing = viewing && peer.ready, live = phase === "live";
       const blocked = !host && !viewing && (reason() || (poor ? "Connection too weak for gameplay." :
-        full || game?.full ? "All 25 places are taken. Voice and chat are still available." : ""));
+        full || game?.full ? "All gameplay places are taken. Voice and chat are still available." : ""));
       const muted = globalMute || !host && localMute;
-      const state = !host && !live ? phase === "paused" ? "Gameplay paused" : "Gameplay reconnecting" : "";
+      const state = !host && !live ? phase === "paused" ? "Gameplay paused" : phase === "connecting" ? "Stream starting" : "Gameplay reconnecting" : "";
       box.dataset.live = String(host ? live && !paused : wanted ? playing && live : live);
       status.textContent = host ? waiting || (paused || phase === "paused" ? "Paused" : live ? "On air" : "Reconnecting")
         : wanted ? playing ? liveStatus : state ? phase === "paused" ? "Paused" : "Reconnecting" : halted ? "Not playing" : attempts ? "Reconnecting" : "Connecting"
-          : blocked || state || "Gameplay is live";
+          : blocked || state || (manager ? "On air" : "Gameplay is live");
       screen.hidden = host || !wanted;
       note.hidden = playing;
       words.textContent = phase === "paused" ? "The host paused gameplay. It comes back here when they resume."
         : !live ? "The host is reconnecting. Gameplay comes back here by itself." : halted || waiting || "Connecting gameplay…";
       again.hidden = !live || !halted;
       again.disabled = !connection || !!reason() || !!game?.full;
-      reminder.hidden = host || wanted || !!blocked || !live;
-      watch.hidden = host ? !!peer || !!retry : wanted;
+      reminder.hidden = wanted || !!blocked || host && !!waiting;
+      reminder.textContent = manager ? !island && !live ? "Resume on the island." : "Stop to return to voice only."
+        : live ? "Voice stays on while you watch." : "Voice chat continues.";
+      watch.hidden = host ? !!peer || !!retry || live : wanted;
       watch.disabled = !connection || !!blocked || !host && !live;
-      watch.textContent = host ? "Resume" : "Watch gameplay";
-      watch.setAttribute("aria-label", host ? "Resume gameplay" : "Watch gameplay");
-      stop.hidden = !host;
+      watch.textContent = host ? "Resume" : manager ? "Preview" : "Watch gameplay";
+      watch.setAttribute("aria-label", host ? "Resume gameplay" : manager ? "Preview gameplay" : "Watch gameplay");
+      // Direct streams in the Voice Only pilot use the ordinary End chat confirmation.
+      stop.hidden = !manager || room.you?.stopEndsChat === true;
+      links.hidden = !manager || !room.you?.streamKey;
+      links.disabled = !connection;
       close.hidden = volume.hidden = host || !wanted;
       expand.hidden = close.hidden || !document.fullscreenEnabled && !HTMLVideoElement.prototype.webkitEnterFullscreen;
       expand.disabled = !playing;
-      sound.hidden = !host && !wanted;
+      sound.hidden = host ? !peer && live : !wanted;
       sound.disabled = !host && globalMute;
       sound.title = sound.disabled ? "Game sounds muted by the host" : (muted ? "Unmute" : "Mute") + " game sounds " + (host ? "for everyone" : "for me");
       sound.setAttribute("aria-label", sound.title);
@@ -149,8 +164,12 @@
             if (s.kind === "video" && s.type === (host ? "outbound-rtp" : "inbound-rtp"))
               frames = (host ? s.framesEncoded : s.framesDecoded) ?? -1;
           });
-          bad = low || frames >= 0 && frames === last || !host && reason() ? bad + 1 : 0;
-          last = frames;
+          // A slate or background tab can send very few frames. Allow a
+          // bitrate reduction, but keep the peer until it actually disconnects.
+          const away = host && (p.capture.held || BL.gameplayCapture.liveDrone && (document.hidden || !document.hasFocus()));
+          const stalled = !away && frames >= 0 && frames === last;
+          bad = low && (!away || !p.low) || stalled || !host && reason() ? bad + 1 : 0;
+          last = away ? -1 : frames;
           if (bad < 2) return;
           if (host && !p.low) {
             p.low = true;
@@ -170,10 +189,10 @@
       }, 2000);
     };
     const connect = async () => {
-      if (peer || !room || !connection) return;
-      if (host && !BL.gameplayCapture?.safe) { paused = true; waiting = "Gameplay paused · return to a public area."; paint(); return; }
+      if (peer || !room || !connection || host && !consent) return;
+      if (host && !BL.gameplayCapture?.safe) { paused = true; waiting = "Gameplay paused · resume once the game is connected."; paint(); return; }
       if (!host && (reason() || room.chat?.gameplay?.full)) {
-        halted = reason() || "All 25 places are taken. Voice and chat are still available.";
+        halted = reason() || "All gameplay places are taken. Voice and chat are still available.";
         return paint();
       }
       halted = "";
@@ -260,7 +279,7 @@
         if (error.code === "viewers_full" || error.name === "NotAllowedError" || error.name === "NotSupportedError") {
           cancel();
           full = error.code === "viewers_full";
-          halted = full ? "All 25 places are taken. Voice and chat are still available." : "Playback is unavailable.";
+          halted = full ? "All gameplay places are taken. Voice and chat are still available." : "Playback is unavailable.";
           waiting = host ? halted : "";
           paint();
         } else lost(p);
@@ -269,6 +288,14 @@
     watch.onclick = () => {
       wanted = !host;
       attempts = 0;
+      if (host && !consent) {
+        const asked = revision;
+        return confirmResume(watch, () => {
+          if (asked !== revision || signal.aborted || document.hidden || watch.hidden || watch.disabled) return;
+          consent = true;
+          connect();
+        });
+      }
       connect();
       if (wanted) close.focus({ preventScroll: true });
     };
@@ -282,10 +309,19 @@
       watch.focus({ preventScroll: true });
     };
     stop.onclick = async () => {
+      const current = room, key = connection;
+      revision++;
+      consent = false;
+      startId = startKey = "";
       cancel(false);
       stop.disabled = true;
       try { await control("stop"); }
-      catch { waiting = "Couldn’t confirm stop. Try again."; }
+      catch {
+        if (room === current && key === connection) {
+          waiting = "Couldn’t confirm stop. Try again.";
+          if (!host) say(waiting);
+        }
+      }
       finally { stop.disabled = false; paint(); }
     };
     sound.onclick = () => {
@@ -307,14 +343,34 @@
     navigator.connection?.addEventListener("change", network, { signal });
     window.addEventListener("online", network, { signal });
     window.addEventListener("offline", network, { signal });
-    document.addEventListener("visibilitychange", () => { if (document.hidden) privacy(); }, { signal });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && host && !BL.gameplayCapture.liveDrone) privacy();
+    }, { signal });
     window.addEventListener("pagehide", () => { privacy(); cancel(); }, { signal });
+    // The directory reply and the room's mode notification can arrive in either order.
+    // A switch is valid only on the connection where the host confirmed their view.
+    const startHere = () => {
+      if (!host || !connection || startId !== room.id || startKey && startKey !== connection) return;
+      startId = startKey = "";
+      consent = true; // The host confirmed the warning in the start dialog.
+      if (document.hidden || startPlaced && !BL.broadcastCamera.detached) { paused = true; paint(); }
+      else connect();
+    };
     const update = (next, rank) => {
+      if (startKey && (next?.id !== startId || next.connection !== startKey || rank !== "host")) startKey = startId = "";
+      if (room && next === room && next.zone === "none") {
+        if (document.fullscreenElement === screen) document.exitFullscreen().catch(() => {});
+        if (box.contains(document.activeElement)) list.closest(".panel")?.querySelector(".hc-room-back")?.focus({ preventScroll: true });
+        say("Stream ended. Voice chat continues.");
+      }
       if (next?.zone !== "live") next = null;
-      const owner = !!next && island && rank === "host";
+      manager = !!next && rank === "host";
+      const owner = island && manager;
       const key = next?.connection || "";
       if (room !== next || owner !== host || connection !== key) {
         cancel();
+        revision++;
+        consent = false;
         // The same chat on a new connection keeps what this viewer was watching.
         if (owner || next?.id !== room?.id) wanted = localMute = false;
         connection = key;
@@ -334,16 +390,10 @@
         else if (wanted && !retry && !halted) connect();
       }
       paint();
-      if (host && connection && startId === room.id) {
-        startId = "";
-        // A scene or safety change can remove the selected lens between
-        // Start and the first room snapshot. Require explicit resume then.
-        if (startPlaced && !BL.broadcastCamera.detached) { paused = true; paint(); }
-        else connect();
-      }
+      startHere();
     };
     signal.addEventListener("abort", () => { if (camera) { camera.show(false); BL.broadcastCamera.stop(); } cancel(); box.remove(); }, { once: true });
-    return { update, close: cancel, start(id, placed) { startId = id; startPlaced = placed; } };
+    return { links, update, close: cancel, start(id, placed, key = "") { startId = id; startPlaced = placed; startKey = key; startHere(); } };
   };
   BL.chatGameplay = { create, reason };
 })();

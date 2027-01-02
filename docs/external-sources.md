@@ -18,20 +18,44 @@ origin referrer and usual request metadata. YouTube controls the requests and
 storage inside its frame. Screen sharing uses the existing island socket in local previews and the approved HQ 2 study. Production allows no external player.
 No YouTube player script is added to the island.
 
+## Native land release review
+
+The [owner release tools](https://github.com/OogaBoogaX/oogaboogaland/issues/2188#issuecomment-8266147307)
+reuse the operator-only GitHub App requests below for separately invited Valhodl and DSB Land
+repositories. They read the tagged Git tree from `api.github.com` to compare every declared file.
+The [owner preflight](https://github.com/OogaBoogaX/oogaboogaland/issues/2196#issuecomment-8267302738)
+uses that same read-only access to read the invited repository, its default branch and the
+recursive Git tree at the branch tip before the first release. It checks the branch again
+after reading the tree. It makes no repository writes or release downloads.
+The owner workflow template publishes an archive on a stable tag only in an owner's repository
+after onboarding. The OBL operator command can stage a release for review. OBL installs no
+scheduled job and adds no browser or game Worker requests.
+
 ## Breakwater staging
 
+The [operator release check](https://github.com/OogaBoogaX/oogaboogaland/issues/2107#issuecomment-8245764410)
+contacts `api.github.com` for App and repository identity, a single-repository read token, the release,
+tag, source manifests and package. Only the token request uses POST. A package redirect may go once
+to `release-assets.githubusercontent.com` without the App credentials. Only the operator runs this
+command. It sends no visitor data and adds no browser or Worker requests.
+
 With [approval](https://github.com/OogaBoogaX/oogaboogaland/issues/2107#issuecomment-8237200212),
-an invited staging visitor who accepts the [pilot](breakwater-pilot.md) loads a sandboxed frame from
+a signed-in staging visitor who accepts the [pilot](breakwater-pilot.md) loads a sandboxed frame from
 `breakwater-staging.wickedsmartbitcoin.workers.dev`. It receives the IP address, browser headers and a short-lived
 frame pass, with no referrer or island credentials. The island sends the [agreed public look](privacy.md#breakwater-staging)
 through a message port. Room traffic stays on the island socket dedicated to this visit.
+
+Both [production modes](breakwater-pilot.md#shared-release) use `breakwater-production.wickedsmartbitcoin.workers.dev` for the
+frame and one credential-free scenery download by the chamber. Each mode requires separate approval.
+Nearby voice stays on the existing room socket. Only the chamber loads the same-origin audio worklet.
+Local rehearsals use loopback.
 
 ## What ordinary island requests carry
 
 - The visitor's IP address, user agent and request time, as any browser request does. No host here gets cookies or credentials from us: no call sends credentials to another origin, and many set `credentials: "omit"` explicitly.
 - No page address. `src/index.html` sets `<meta name="referrer" content="no-referrer">`.
 - Nothing else unless the table says so. None of these requests names the visitor, their account, their Ooga or where they are on the island.
-- Voice and Go Live carry a person's own content (the last row). A visitor's microphone audio is sent only while they have voice on. The voices they hear can arrive without it, since a signed-in visitor overhears some places and Ooga Chat listens on its own. Starting Go Live also sends public gameplay video and game audio while broadcasting, independently of the microphone.
+- Voice and Go Live carry a person's own content (the last row). A visitor's microphone audio is sent only while they have voice on. The voices they hear can arrive without it, since a signed-in visitor overhears some places and Ooga Chat listens on its own. Go Live sends gameplay video and game audio independently of the microphone, including the host's view inside private rooms and their own cards at the table.
 
 The island's enforced policy in `src/index.html` allows HTTPS requests and secure WebSockets. The report-only
 `connect-src` in `worker/_headers` lists the expected origins by scheme. Browsers can flag other connections in
@@ -98,11 +122,19 @@ without credentials or browser details.
 
 The island Worker also uses GitHub on behalf of players who opt into a
 [personal wardrobe](character-repos.md#personal-wardrobe). It reads the
-public outfit file and any declared [main room](character-repos.md#main-room) at a specific commit. Only the verified owner of the repository can submit a room. At capacity the room service checks team activity through Oogatron before reopening an inactive claim. On an explicit Studio save the
+public outfit file and any declared [main room](character-repos.md#main-room) at a specific commit.
+For an existing claim this can include the two referenced artwork files
+`room-data.json` and `room-data-2.json` from the same directory and commit
+on `raw.githubusercontent.com` ([approval](https://github.com/OogaBoogaX/oogaboogaland/issues/2148#issuecomment-8256139046)).
+Only the verified owner of the repository can submit a room. At capacity the room service checks team activity through Oogatron before reopening an inactive claim. On an explicit Studio save the
 GitHub App writes the outfit name, equipment choices and no-reply commit
 author to that repository. The browser talks only to the island for this.
 
 For [personal pets](character-repos.md#personal-pets) the Worker reads the public collection at the verified commit. On a Studio pet save it sends the collection, any simultaneous character edit and the expected branch head to the GitHub GraphQL API in one GitHub App commit.
+
+For an opted-in [Ooga+ profile](ooga-plus.md#what-visitors-see), even a signed-out
+read may refresh the island Worker's shared Oogatron contributor snapshot to check
+the owner's character. The request carries no player, viewer or membership details.
 
 ## Not in use
 

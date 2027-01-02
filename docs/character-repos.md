@@ -627,9 +627,9 @@ allowed variations. Check all previews because variations inherit from Home.
 The tool validates the whole proposal and writes only to a new directory.
 It cannot check a reservation, see private placements or switch a live room.
 
-For a standalone `room-data.json` variation, follow the
+For standalone artwork variations, follow the
 [offline interior review](personal-room-format.md#check-a-migration-offline).
-The pilot is off by default. A preset edit keeps referenced artwork intact.
+A preset edit keeps both referenced artwork files intact.
 When staging a complete room file, put its artwork beside the input file.
 
 For architecture changes or a complete file from your own local builder,
@@ -641,7 +641,8 @@ node scripts/personal-ooga.mjs room "$checkout" "$layout" untracked/room-update
 
 Use a new output directory outside the personal checkout. Review the
 proposed `ooga.json` and `main-room/room.json` together with
-`main-room/room-data.json` if referenced. Keep all other files in the checkout. The input is a
+any referenced `main-room/room-data.json` and `main-room/room-data-2.json`.
+Keep all other files in the checkout. The input is a
 complete room file. When editing one design, start with the current file and
 preserve the other variations. Named [layouts](#bedroom-editor) keep just
 their overrides so they can inherit later changes to Home. The hosted
@@ -1396,9 +1397,10 @@ becomes the ordinary claim at sign-in. The original door is not a second
 home. Once no longer claimed, it becomes an ordinary open bedroom.
 
 The original design and repository Home are separate choices. Owners can
-rename and select the protected original but cannot delete it or replace it
-with repository artwork. If slots are full, **Manage** lets the owner free
-a slot before adding the original. These builds follow the owner and fit the
+rename and select the protected original but cannot delete it. To keep two
+custom interiors, switch away from the original first. The inactive original
+keeps its name and reappears as soon as a slot is free. **Manage** lets the
+owner free a slot without overwriting a private copy. These builds follow the owner and fit the
 destination; the next owner of a door does not inherit them.
 
 On WebGL, **Edit room** and **Preview my room here** show the selected
@@ -1409,11 +1411,13 @@ caption identifies the standard room shown instead. Switching designs or
 restoring a layout sends everyone in the room back to the hall.
 
 On a Worker with [personal interior publication](personal-room-format.md#publication-pilot)
-enabled, one variation can reference validated artwork on any existing personal
-claim. Publish both files to your own Ooga repo and choose the new design in My
-Room. Subsequent valid pushes update the selected artwork through the normal
-room feed; no upstream pull request is needed. Leave that reference out on an
-older or disabled Worker. The following rules describe the standard preset variations.
+enabled, either or both variations can reference separate validated artwork
+files. Existing single-file designs keep working. Publish the files together
+in your own Ooga repo and select one in **My Room**. Only the active design
+appears in the room feed. Updates need no upstream pull request. Check the
+Worker supports the second file before adding it. The disabled [saved version
+pilot](ooga-plus.md#saved-room-versions) keeps both paths and can also show an
+earlier edition of either file. The following rules describe the standard preset variations.
 
 With the editor enabled, a format 1 preset can add a `layouts` array of
 up to two named variations in the same 2 KiB file. Each entry supplies a
@@ -1447,6 +1451,45 @@ architecture builder for the saved window and lighting, cuts away the
 near partition, and shows the visible mesh and active light counts. Keep shared editing disabled
 until occupancy, relocation and access checks cover the same changes.
 
+## Saved Oogas
+
+In the [disabled Studio pilot](ooga-plus.md#saved-ooga-bodies), open **My
+Oogas** while viewing your own character. Enter an optional private name
+and choose **Save repository Ooga**. After you publish a new
+look, choose the saved version to turn it around and check the fit. Only
+**Wear this Ooga** changes what other players see. Your handle, profile
+and achievements stay with you.
+
+Choose **Repository** to go back before publishing edits from Studio.
+If you delete the private copy you are wearing, your public look stays
+in place. You can still choose **Repository** and wear that version.
+Switching leaves your GitHub files and saved pet choice alone. It counts
+toward your daily publication limit in both directions. You can still
+preview while publishing is paused. A new publication of your body,
+movements or pets brings the linked version back, except for the collection
+settings described under [Saved pets](#saved-pets). If the outfit or original
+pet doesn't fit, change your equipment or choose another version.
+If your selected version is held for review, Studio shows the same
+approved appearance other players see. The selection may be unavailable.
+
+## Saved pets
+
+In the [disabled pet pilot](ooga-plus.md#saved-custom-pets), open **My pets**
+in Studio and choose **Save repository pet**. Give it a private name if
+you like. Once your linked Ooga has a different pet, choose a saved
+version to turn it around in a private preview. **Use as Original** changes
+the custom companion on your published Ooga. It counts as a publication.
+
+Your [pet settings](#personal-pets) still decide whether you see Original,
+a shared species or No pet. Hide pet and each saved size still work.
+Switching Oogas keeps your chosen Original. If two versions cannot fit
+together, the current pair stays in place. When you already have a
+repository pet collection, saving only a species or size keeps the fitted
+pair. Return to the repository before editing the body or a restricted look.
+In **My Oogas**, choose
+**Repository · Restore Ooga and pet** when offered to return both to
+the linked version, including after deleting a private copy.
+
 ## Personal wardrobe
 
 For a standard 2 repository, add `"wardrobe": true` beside `"characters"` in
@@ -1470,6 +1513,24 @@ adds a named copy to the public repository through the GitHub App. This writes
 only the wardrobe file and leaves the equipped look alone. Rename or remove
 outfits on GitHub. Remove the manifest flag to stop using the wardrobe.
 Removing a preset leaves the equipped choices intact.
+
+In the optional [saved outfit pilot](ooga-plus.md#saved-outfits), open
+**Saved designs → Outfits** to try an outfit. Pick a repository
+name and **Save private copy**. Free has one slot, Ooga+ and Team have five.
+Choose **Try outfit** and check the fit before **Save my look**. The pet
+you selected separately stays with you. **Make primary** marks your first
+choice if you return to Free. You can do this for each category here.
+**Export wardrobe** downloads all the last accepted repository presets.
+**Export saved copy** downloads the selected private design, even if it
+is inactive. In any category, **Remove saved copy** frees the slot and
+clears that copy's primary choice. GitHub and the current look stay as they are.
+
+In the separate [preview of future limits](ooga-plus.md#design-slot-preview),
+open **Design slot preview** in Studio, or **Saved designs** if you already
+have that panel. Choose a category to see which designs would have a slot.
+**Export repository design** downloads the validated version of a linked
+original as JSON. **Mark preview read** records that you saw the preview.
+It leaves all your choices and repository files alone.
 
 Use up to 12 unique names, each 1–32 characters, starting with a letter or
 number. Spaces, periods, hyphens and straight apostrophes are allowed inside.
@@ -1578,8 +1639,11 @@ a pause or after a [daily limit](open-joining.md) is reached.
   bundled and downloaded copies, including deferred replies. A verified
   rollback may show the approved alternative while the hold remains.
   If an older revision is held, the approved current revision can still
-  load. A failed replacement falls back to stock. Rebuilding a player for
-  a local hide or restore uses the ordinary refresh schedule.
+  load. A failed replacement falls back to stock. A local hide keeps the validated body
+  within the same memory budget. Hidden bodies are the first to go under pressure.
+  Restore reuses a matching body and the current movements immediately, or starts
+  loading a missing body. It waits for pending decisions and never extends a rollback.
+  Neither button sends a list of hidden players or changes which handles the page checks.
   HQ checks room décor independently on its existing 20-second visit poll.
   The hub also reads the worn equipment
   for public wardrobes. See [ghost tracks](auth-and-presence.md).

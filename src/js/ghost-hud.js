@@ -31,12 +31,12 @@
   const create = ({ coarse = false, onMusic = null, onSkip = null, onReady = null, onDecline = null, onLobby = null, onSpectateNext = null } = {}) => {
     loadFace();
     const el = {
-      hud: document.getElementById("ghost-hud"),
+      hud: document.getElementById("ghost-hud"), wave: document.getElementById("ghost-wave"),
+      round: document.getElementById("ghost-round"), count: document.getElementById("ghost-count"),
       banner: document.getElementById("ghost-banner"), title: document.getElementById("ghost-banner-title"), sub: document.getElementById("ghost-banner-sub"),
       boss: document.getElementById("ghost-boss"), bar: document.getElementById("ghost-boss-bar"), flash: document.getElementById("ghost-flash"),
       player: document.getElementById("ghost-player"), playerTitle: document.getElementById("ghost-player-title"), playerToggle: document.getElementById("ghost-player-toggle"),
       playerSkip: document.getElementById("ghost-player-skip"), minimap: document.getElementById("ghost-minimap"),
-      topbar: document.querySelector(".topbar"), equipment: document.getElementById("equipment-hud"),
       lobby: document.getElementById("ghost-lobby"), lobbyGoal: document.getElementById("ghost-lobby-goal"), lobbyPlayers: document.getElementById("ghost-lobby-players"),
       lobbyNote: document.getElementById("ghost-lobby-note"), lobbyHow: document.getElementById("ghost-lobby-how"), lobbyReady: document.getElementById("ghost-lobby-ready"), lobbyDecline: document.getElementById("ghost-lobby-decline"),
       spec: document.getElementById("ghost-spectate"), specName: document.getElementById("ghost-spectate-name"), specNext: document.getElementById("ghost-spectate-next"),
@@ -89,26 +89,20 @@
       last[key] = value;
       node.textContent = value;
     };
-    // The minimap follows the actual banner and touch fire button, including a wrapped equipment row. Layout is
-    // measured on show and layout changes only, never by the hunt's frame loop; `map.font` is its canvas lettering.
+    // The stylesheet places and sizes the minimap; its canvas follows that size, measured when it changes and never by
+    // the hunt's frame loop. `map.font` is its lettering.
     const map = { canvas: el.minimap, font: "" };
     let mapFrame = 0;
     const layoutMap = () => {
       mapFrame = 0;
       if (el.minimap.hidden) return;
-      if (coarse) {
-        const top = `${Math.ceil(Math.max(el.topbar.getBoundingClientRect().bottom, el.equipment.getBoundingClientRect().bottom) + 12)}px`;
-        if (el.minimap.style.getPropertyValue("--ghost-map-top") !== top) el.minimap.style.setProperty("--ghost-map-top", top);
-      }
       const k = Math.min(2, window.devicePixelRatio || 1), w = Math.round(el.minimap.clientWidth * k);
       if (w > 0 && (el.minimap.width !== w || el.minimap.height !== w)) el.minimap.width = el.minimap.height = w;
       map.font = `700 ${Math.round(10 * k)}px sans-serif`;
     };
     const scheduleMap = () => { if (!el.minimap.hidden && !mapFrame) mapFrame = window.requestAnimationFrame(layoutMap); };
-    const mapResize = new ResizeObserver(scheduleMap), mapEquipment = new MutationObserver(scheduleMap);
-    mapResize.observe(el.topbar);
-    mapResize.observe(el.equipment);
-    mapEquipment.observe(el.equipment, { attributes: true, attributeFilter: ["style", "data-banner"] });
+    const mapResize = new ResizeObserver(scheduleMap);
+    mapResize.observe(el.minimap);
     window.addEventListener("resize", scheduleMap);
     const show = (on) => {
       if (last.shown === on) return;
@@ -269,6 +263,19 @@
         (meReady ? el.lobby : el.lobbyReady).focus({ preventScroll: true });
       }
     };
+    let round = -1, enemies = -1, bossRound = false;
+    const wave = (n, total, alive, rifle, final) => {
+      if (round !== n || bossRound !== final) {
+        round = n; bossRound = final;
+        el.wave.hidden = !n;
+        if (n) el.round.textContent = final ? "Boss round" : `Wave ${n} / ${total}`;
+      }
+      if (n && (enemies !== alive || lastRifle !== rifle || lastFinal !== final)) {
+        enemies = alive; lastRifle = rifle; lastFinal = final;
+        el.count.textContent = `${rifle} · ${alive} ${final ? "minions" : "on field"}`;
+      }
+    };
+    let lastRifle = "", lastFinal = false;
     // The boss's health, 0..1, or below 0 to hide the bar.
     const boss = (fraction) => {
       const v = fraction < 0 ? -1 : Math.round(fraction * 200) / 200;
@@ -291,10 +298,8 @@
     };
     const dispose = () => {
       mapResize.disconnect();
-      mapEquipment.disconnect();
       window.removeEventListener("resize", scheduleMap);
       window.cancelAnimationFrame(mapFrame);
-      el.minimap.style.removeProperty("--ghost-map-top");
       el.lobbyReady.removeEventListener("click", readyUp);
       el.lobbyDecline.removeEventListener("click", decline);
       el.lobby.removeEventListener("keydown", lobbyKey);
@@ -314,7 +319,7 @@
       show(false);
       el.flash.classList.remove("on");
     };
-    return { show, map, lobby, player, banner, boss, flash, soul, spectate, scores, results, halving, intro, dispose };
+    return { show, map, lobby, player, banner, wave, boss, flash, soul, spectate, scores, results, halving, intro, dispose };
   };
 
   BL.ghostHud = { create };
