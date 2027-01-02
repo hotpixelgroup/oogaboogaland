@@ -12284,7 +12284,7 @@
     sightGuides.reserve(objectGuides.result, null);
     bananaGuides.reserve(objectGuides.result, null);
   };
-  let uiGuideObjects = null, uiGuidesReady = false, preparingGuideActor = null;
+  let uiGuideObjects = null, uiGuidesReady = false;
   const collectViewObjects = () => {
     const player = controlledGuideActor(), p = player ? player.root.position : camera.target;
     return objectGuides.collect(player, p.x, p.y, p.z, camera, renderer.size.width / Math.max(1, renderer.size.height), sightGuides.state.retainedOwners, sightGuides.state.retainedCount, true);
@@ -12307,50 +12307,12 @@
   // Use only real idle time while driving, one immutable bake from the latest
   // view per frame. The first covered frame still resolves every missing shape.
   let outlineIdle = 0;
+  const IDLES = typeof requestIdleCallback === "function";
   const warmOutline = (deadline) => {
     outlineIdle = 0;
-    const left = deadline.timeRemaining();
+    // Safari's engine has no idle callback: a timer after the frame, with a small idle moment's allowance.
+    const left = IDLES ? deadline.timeRemaining() : 4;
     if (left >= 3 && controlledGuideActor()) objectGuides.result.bakeNext(Math.min(2048, (left - 1) * 300));
-  };
-  const prepareCoveredView = function* (overlayCanvas, slice) {
-    const actor = crew.list.find((cave) => cave.root.visible);
-    if (!actor) return;
-    // Exercise the first covered-view paths behind the loading curtain. The
-    // real camera, bodies and controls stay untouched; only presentation
-    // caches and their bounded canvases are prepared for later navigation.
-    BL.scene.updateWorld(root);
-    const p = actor.root.position, aspect = renderer.size.width / Math.max(1, renderer.size.height);
-    const view = createCamera();
-    view.fov = camera.fov; view.near = camera.near; view.far = camera.far;
-    setVec(view.target, p.x, p.y + 0.8, p.z);
-    // Warm the nearby contours from above the crowd. A distant, shallow view
-    // looks through the entire island and exhausts the samples of hidden bodies.
-    setVec(view.position, p.x, p.y + 8, p.z + 6);
-    try {
-      preparingGuideActor = actor;
-      const objects = objectGuides.collect(actor, p.x, p.y, p.z, view, aspect, null, 0, true);
-      while (objects.bakeNext()) yield* pause(slice);
-      objects.ensureContours();
-      yield* pause(slice);
-      const guides = sightGuides.update(actor, null, objects, view, aspect, 0.25, true);
-      const observer = guides.observer;
-      if (rockGuides) {
-        guides.structure = rockGuides.select(p.x, p.y - actor.baseY, p.z, view.position.x, view.position.y, view.position.z);
-        guides.structures = rockGuides.updateSurfaces(observer[19], observer[20], observer[21], view, 0.25, actor, objectGuides.perceptionClear, objects.occlusionVersion, objects.perceptionVersion);
-      }
-      cameraCover.draw(view, actor.root, false, true, cameraRockAt, cameraRockMaterialAt, guides, 0.25);
-      yield* pause(slice);
-    } finally {
-      preparingGuideActor = null;
-      const guides = sightGuides.update(null, null, null, camera, aspect, 0, false);
-      guides.structure = guides.structures = null;
-      if (rockGuides) rockGuides.resetSurface();
-      cameraCover.draw(camera, null, false, false, cameraRockAt, cameraRockMaterialAt, guides, 0);
-      collectViewObjects();
-      const context = overlayCanvas.getContext("2d");
-      context.save(); context.setTransform(1, 0, 0, 1, 0, 0);
-      context.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); context.restore();
-    }
   };
   const drawFirstPersonFire = (player) => {
     if (!player || !pilot.closeWanted || pilot.closeMix < 0.98) return;
@@ -12494,8 +12456,8 @@
       }
       const rockSection = viewEligible && !cutawayPool && touchesRock && !covered;
       const objectsEnabled = !cutawayPool && (rockSection || covered);
-      if (objects.idleBake && viewEligible && !cutawayPool && !objectsEnabled && !bananaEnabled && !outlineIdle && typeof requestIdleCallback === "function") {
-        outlineIdle = requestIdleCallback(warmOutline);
+      if (objects.idleBake && viewEligible && !cutawayPool && !objectsEnabled && !bananaEnabled && !outlineIdle) {
+        outlineIdle = IDLES ? requestIdleCallback(warmOutline) : setTimeout(warmOutline, 0);
       }
       occluded = covered || rockSection;
       const contourUpdates = sightGuides.state.updates;
@@ -12688,7 +12650,7 @@
     CLANKER_REST_SLOPE.supportEntry = RAGE_WARP_MOTION.supportEntry = null;
     CLANKER_HIT.node = CLANKER_HIT.owner = POOL_BLOCK_HIT.node = POOL_BLOCK_HIT.owner = null;
     DEBUG_MOVE_HIT.node = DEBUG_MOVE_HIT.owner = DEBUG_GORILLA_HIT.node = DEBUG_GORILLA_HIT.owner = null;
-    viewPoseActor = grabSupportEntry = clankerSupportActor = clankerPassingEntry = preparingGuideActor = null;
+    viewPoseActor = grabSupportEntry = clankerSupportActor = clankerPassingEntry = null;
     poolBlockHovered = poolBlockHoverIgnore = ghostHovered = null;
     ghostHoverText = "";
     GHOST_HIT.node = GHOST_HIT.owner = LIVE_HIT.node = LIVE_HIT.owner = null;
@@ -13978,8 +13940,8 @@
     pile.syncPile(true);
     pileGuides = headquarters.pileGuides = BL.pileGuides.create({
       pile, altar,
-      cameraClear: (ax, ay, az, bx, by, bz) => guideSegmentClear(ax, ay, az, bx, by, bz) && objectGuides.cameraClear(ax, ay, az, bx, by, bz, preparingGuideActor || controlledGuideActor(), pile.core),
-      cameraBoundsState: (minX, minY, minZ, maxX, maxY, maxZ, propsOnly) => objectGuides.cameraBoundsState(minX, minY, minZ, maxX, maxY, maxZ, preparingGuideActor || controlledGuideActor(), pile.core, guideSegmentClear, propsOnly),
+      cameraClear: (ax, ay, az, bx, by, bz) => guideSegmentClear(ax, ay, az, bx, by, bz) && objectGuides.cameraClear(ax, ay, az, bx, by, bz, controlledGuideActor(), pile.core),
+      cameraBoundsState: (minX, minY, minZ, maxX, maxY, maxZ, propsOnly) => objectGuides.cameraBoundsState(minX, minY, minZ, maxX, maxY, maxZ, controlledGuideActor(), pile.core, guideSegmentClear, propsOnly),
       occlusionVersion: () => objectGuides.result.occlusionVersion
     });
     platformGuides = headquarters.platformGuides = BL.pileGuides.create({ pile, altar, platform: true });
@@ -14143,9 +14105,6 @@
     fx.warmVisibility(crew);
     fx.warmBlockers();
     mark("visibility");
-    mark("covered-view-start");
-    yield* prepareCoveredView(ctx.overlay, slice);
-    mark("covered-view");
     // Merge Rock's totems, in idle time from here on.
     repoIsland.start();
     if ((ctx.from === "arcade" || ctx.from === "hub") && ctx.place === "cloud-hopper") { cloudYard = ctx.from === "hub" ? arcadeYard : null; ensureCloudHopper(ctx).launch(true); }
@@ -14375,7 +14334,7 @@
     cameraCover.dispose();
     bananaCover.dispose();
     solids.dispose(); totemSolids.dispose();
-    if (outlineIdle) cancelIdleCallback(outlineIdle);
+    if (outlineIdle) (IDLES ? cancelIdleCallback : clearTimeout)(outlineIdle);
     outlineIdle = 0;
     dropRockGuidesWork();
     if (rockGuides) rockGuides.dispose();
@@ -14465,7 +14424,7 @@
     // Shared query scratch must not keep an actor (and its groundAt closure) alive past this visit.
     CLANKER_REST_SLOPE.supportEntry = RAGE_WARP_MOTION.supportEntry = null;
     CLANKER_HIT.node = CLANKER_HIT.owner = null;
-    viewPoseActor = grabSupportEntry = clankerSupportActor = clankerPassingEntry = preparingGuideActor = null;
+    viewPoseActor = grabSupportEntry = clankerSupportActor = clankerPassingEntry = null;
     // The doorway's eyes are bound to this visit's pilot, and through it to the crew, the islands and the water.
     factoryWalk.eyes = null;
     // Drop every per-visit ref but the cached island.

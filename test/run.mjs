@@ -38088,6 +38088,17 @@ const hubCaveCabinets = { name: "hub cave cabinets", why: "regression: a click t
   record("hub cave cabinets: rock and both HQ floors block play, a visible surface cabinet opens, and walking into doors still loading asks to go through", r.through === 0 && r.underground && r.inSight === 1 && r.asks, JSON.stringify(r));
 } };
 scene("hub", { label: "cave cabinets", query: "solo=1&character=portlandhodl&pos=0", steps: [hubCaveCabinets] });
+// Safari's engine has no idle callback: the visitor's outlines are then baked from a timer, or the first view that hides the
+// Ooga bakes them all in one frame.
+scene("hub", { label: "outlines while playing", query: "character=portlandhodl&pos=0", opts: { ...PHONE_SIZE, initScript: `delete window.requestIdleCallback; delete window.cancelIdleCallback; (() => {
+    const mark = performance.mark.bind(performance);
+    performance.mark = (name, ...rest) => { if (name === "ooga:ready") window.__bakedAtReady = __ooga.headquarters.objectGuides.stats.triangles; return mark(name, ...rest); };
+  })()` }, steps: [{ name: "Outlines wait for the visitor", why: "regression: every visit to the island baked the outlines round a sleeping Ooga's bed before its first picture, 1.6 s of a phone's wait, and a phone without idle callbacks baked none where the visitor stood", run: async b => {
+  const idle = await b.evaluate("typeof requestIdleCallback"), atReady = await b.evaluate("window.__bakedAtReady");
+  const warmed = await untilPage(b, "__ooga.headquarters.objectGuides.stats.triangles > 0", 8000);
+  record("island outlines: none are baked before the first picture", atReady === 0, String(atReady));
+  record("island outlines: near ones are baked while the Ooga stands in plain sight, without idle callbacks", idle === "undefined" && !!warmed, JSON.stringify({ idle, warmed, triangles: await b.evaluate("__ooga.headquarters.objectGuides.stats.triangles"), on: await b.evaluate("!!__ooga.headquarters.sightGuides.objectsEnabled") }));
+} }] });
 scene("hub", { label: "old place first", query: "character=portlandhodl&hubcache=release", opts: PHONE_SIZE, steps: [{ name: "Old place goes before the next is built", why: "regression: a phone held the whole of the place being left while it built the next, about 400 MB more at the peak, and the browser reloaded the page; and a place that enters in one go built every mesh in its first frame, a freeze of seconds", run: async b => {
   const result = await b.evaluate(`(async () => {
     const B = __ooga, H = BL.scenes.hub, L = BL.scenes.lab, steps = L.buildSteps, seen = { prepares: 0 }, renderer = B.renderer, render = renderer.render, prepare = renderer.prepareSteps;
