@@ -146,7 +146,7 @@ const FEEDS = ["https://oogatron.wickedsmartbitcoin.workers.dev", "https://api.e
 const preconnect = FEEDS.map((origin) => `<link rel="preconnect" href="${origin}" crossorigin>`).join("\n  ");
 for (const entry of list) {
   const page = shell
-    .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(routes.title(entry))}</title>${entry.scene === "hub" ? `\n  <script defer src="${terrainStart}"></script>` : ""}`)
+    .replace(/<title>[^<]*<\/title>/, () => `<title>${esc(routes.title(entry))}</title>${["hub", "drop", "orbit"].includes(entry.scene) ? `\n  <script defer src="${terrainStart}"></script>` : ""}`)
     .replace("</head>", `  <link rel="manifest" href="manifest.webmanifest">\n  ${preconnect}\n  ${head(entry)}\n</head>`);
   writeFileSync(join(out, entry.path ? `${entry.path}.html` : "index.html"), page);
   if (!entry.image) continue;

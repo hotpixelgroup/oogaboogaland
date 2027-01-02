@@ -1,4 +1,4 @@
-// The hub's own pages only: scripts/distribution-terrain.mjs stages this after terrain-cache.js in one small file the
+// The pages of the hub, Drop and Orbit, which stand on its ground: scripts/distribution-terrain.mjs stages this after terrain-cache.js in one small file the
 // head loads by itself, so the saved island is being read, or the Worker building it, while the game's script downloads.
 // It keeps the director's `TERRAIN_CACHE` and `KEEP_HUB` rules, and leaves a page asked for another scene or the 2D canvas alone.
 // The tag is `defer`, ahead of the game's own: Safari holds an `async` script until every deferred one has run.

@@ -1404,12 +1404,13 @@
         const ready = window.BL.deferred.load("terrain-cache"); if (ready) await ready;
         terrainOptions = window.BL.caves.islandOptions();
         await BL.terrainCache.prepare(terrainOptions, first.id, terrainController.signal);
-        // On a cold hub visit the Worker can build the ground while this
-        // thread prepares the other islands, collision trees and costumes.
-        if (first === scenes.hub && ctx.renderer.kind === "webgl2" && BL.terrainCache.stats.lastSource === "miss") {
+        // On a cold visit the Worker can build the ground while this thread
+        // prepares the hub's other islands, collision trees and costumes.
+        if (ctx.renderer.kind === "webgl2" && BL.terrainCache.stats.lastSource === "miss") {
           terrainFill = BL.terrainCache.fill(terrainController.signal, !KEEP_HUB)?.then(() => true, () => false);
-          // It began during the script's download, so little of its build is left to wait for.
-          if (terrainFill && !TERRAIN_BESIDE) {
+          // It began during the script's download, so little of its build is left to wait for. Drop and Orbit have
+          // nothing to build beside it.
+          if (terrainFill && !(TERRAIN_BESIDE && first === scenes.hub)) {
             if (await terrainFill && !destroyed) await BL.terrainCache.prepare(terrainOptions, first.id, terrainController.signal);
             terrainFill = null;
           }
