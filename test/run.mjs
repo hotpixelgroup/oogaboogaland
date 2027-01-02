@@ -70124,14 +70124,15 @@ const terrainCacheChecks = async () => {
 const terrainWaitChecks = async () => {
   const source = readFileSync(join(root, "src/js/director.js"), "utf8"), from = source.indexOf("        if (terrainFill && first === scenes.hub) {");
   const wait = source.slice(from, source.indexOf("      } catch (error) {", from));
-  const boot = async (workerMs, ok = true) => {
-    let now = 0, island = false, built = 0, restored = 0;
+  const boot = async (workerMs, ok = true, keepHub = true) => {
+    let now = 0, island = false, built = 0, restored = 0, abortedBeforeBuild = false;
+    const terrainController = new AbortController();
     const timers = [], later = (fn, ms) => { const t = { fn, at: now + ms }; timers.push(t); return t; }, hub = { id: "hub" };
-    const context = { first: hub, scenes: { hub }, destroyed: false, terrainOptions: {}, terrainController: {}, bootBuildController: {},
+    const context = { first: hub, scenes: { hub }, destroyed: false, terrainOptions: {}, terrainController, KEEP_HUB: keepHub, bootBuildController: {},
       terrainFill: new Promise(done => { if (workerMs !== Infinity) later(() => done(ok), workerMs); }),
       setTimeout: later, clearTimeout: t => { const at = timers.indexOf(t); if (at >= 0) timers.splice(at, 1); },
       BL: { terrainCache: { prepare: async () => { restored++; island = true; }, discard() {} }, terrain: { hasIsland: () => island, islandSteps: () => null },
-        buildTasks: { run: async () => { built++; island = true; } } } };
+        buildTasks: { run: async () => { abortedBeforeBuild = terrainController.signal.aborted; built++; island = true; } } } };
     let open = false;
     const boot = runInNewContext(`(async () => {${wait}})()`, context).then(() => { open = true; });
     for (let n = 0; n < 20 && !open; n++) {
@@ -70141,7 +70142,7 @@ const terrainWaitChecks = async () => {
       const next = timers.shift(); now = next.at; next.fn();
     }
     if (open) await boot;
-    return { open, now, built, restored };
+    return { open, now, built, restored, abortedBeforeBuild, aborted: terrainController.signal.aborted };
   };
   const tag = readFileSync(join(root, "scripts/site.mjs"), "utf8").match(/<script (\w+) src="\$\{terrainStart\}"><\/script>/);
   record("terrain cache: the page's head runs its early start as a deferred script (regression: Safari holds an async one until every deferred script has run, so the island waited for the whole game's script)", tag?.[1] === "defer", String(tag?.[0]));
@@ -70149,6 +70150,11 @@ const terrainWaitChecks = async () => {
   record("terrain cache: boot takes the island its Worker finishes seconds later instead of building it twice, builds at once when the Worker fails and still opens when it never answers",
     from > 0 && [late, slower].every(r => r.open && r.restored === 1 && r.built === 0) && failed.open && failed.now === 300 && failed.built === 1 && failed.restored === 0
       && silent.open && silent.built === 1 && silent.now <= 10000, JSON.stringify({ late, slower, failed, silent }));
+  const released = await boot(Infinity, true, false), releasedOnTime = await boot(2500, true, false);
+  record("terrain cache: a release-hub boot ends its stalled Worker before building locally, but keeps successful handovers and the late cache on keep-hub devices",
+    released.open && released.built === 1 && released.abortedBeforeBuild && released.now === 8000
+      && releasedOnTime.open && releasedOnTime.restored === 1 && releasedOnTime.built === 0 && !releasedOnTime.aborted
+      && silent.open && silent.built === 1 && !silent.aborted, JSON.stringify({ released, releasedOnTime, silent }));
   // The Worker itself, its storage working or refusing: a boot that waited is owed the island either way.
   const worker = async (stores, deliver, handOver = false) => {
     const posts = [], given = [], self = { postMessage: (m, list) => { posts.push(m); if (list) given.push(...list); }, close() {} }, build = "a".repeat(64), options = { seed: 1, roofHole: null };

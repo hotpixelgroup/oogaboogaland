@@ -1,4 +1,4 @@
-// The terrain construction worker (run in the staged site where the hub is kept; ?terrainworker=1 or 0 forces it). Its complete content hash also keys persistent snapshots.
+// The terrain construction worker (run in the staged site; ?terrainworker=1 or 0 forces it). Its complete content hash also keys persistent snapshots.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,7 @@ export const writeTerrainWorker = (root, out) => {
   mkdirSync(join(out, "js"), { recursive: true }); writeFileSync(join(out, "js", name), source);
   return { build, url: `/js/${name}` };
 };
-// The hub pages' head start on that island (src/js/terrain-start.js), with the options every scene builds it by
+// The island, Drop and Orbit pages' head start on that island (src/js/terrain-start.js), with the options every scene builds it by
 // (`caves.islandOptions`), in one file of its own so the page's policy needs no further hash.
 export const writeTerrainStart = (root, out, worker, pack = text => text) => {
   const read = name => readFileSync(join(root, "src/js", name), "utf8"), page = { window: {} };

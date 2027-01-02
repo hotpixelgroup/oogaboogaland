@@ -1470,13 +1470,15 @@
         if (terrainFill && first === scenes.hub) {
           // The Worker has been building since before the landscape, so what is left of its build is shorter than
           // starting the same island again here. A failure answers at once; only a stalled Worker costs the whole wait,
-          // and its late fill is useful next time but cannot replace the live map.
+          // and on a device that keeps the hub its late fill is useful next time but cannot replace the live map.
           let timer;
           const stored = await Promise.race([terrainFill, new Promise(resolve => {
             timer = setTimeout(() => resolve(false), 8000);
           })]);
           clearTimeout(timer);
           if (stored && !destroyed) await BL.terrainCache.prepare(terrainOptions, first.id, terrainController.signal);
+          // A device that releases the hub must not hold two islands while the page builds its fallback.
+          if (!stored && !KEEP_HUB) terrainController.abort();
           BL.terrainCache.discard?.();
           if (!BL.terrain.hasIsland(terrainOptions)) {
             await BL.buildTasks.run(BL.terrain.islandSteps(terrainOptions), first.id, bootBuildController.signal, first.collectsLoad);
