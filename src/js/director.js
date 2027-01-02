@@ -39,10 +39,12 @@
   const MEMORY_REPORTED = Number.isFinite(DEVICE_MEMORY) && DEVICE_MEMORY > 0;
   const KEEP_HUB = HUB_CACHE === "keep" || HUB_CACHE !== "release" && (MEMORY_REPORTED ? DEVICE_MEMORY >= 8 : !COARSE);
   // Every device reads the island a build of this version saved, at boot and when a released hub comes back, and saves
-  // the one it had to build. Only where the hub is kept does a Worker build it beside a cold boot: the Worker and the
-  // page both hold an island meanwhile. `?terrainworker=1` forces the Worker, `=0` stops both.
+  // the one it had to build. A Worker builds it beside a cold boot, from the page's head on. Where the hub is not kept it
+  // hands its island over and stops, so a phone never holds two, and unless the device reports at least 4 GiB the page
+  // waits for it before building anything else: Safari, which reports none, gives the Worker's memory back whole only
+  // while the page is not building too. `?terrainworker=0` stops both, `=1` builds beside it on any device.
   const TERRAIN_CACHE = params.get("terrainworker") !== "0";
-  const TERRAIN_WORKER = params.get("terrainworker") === "1" || TERRAIN_CACHE && KEEP_HUB;
+  const TERRAIN_BESIDE = params.get("terrainworker") === "1" || KEEP_HUB || MEMORY_REPORTED && DEVICE_MEMORY >= 4;
   const mark = (name) => performance.mark(`ooga:${name}`);
   mark("boot");
   let sceneCanvas = $("scene");
@@ -1404,8 +1406,13 @@
         await BL.terrainCache.prepare(terrainOptions, first.id, terrainController.signal);
         // On a cold hub visit the Worker can build the ground while this
         // thread prepares the other islands, collision trees and costumes.
-        if (TERRAIN_WORKER && first === scenes.hub && ctx.renderer.kind === "webgl2" && BL.terrainCache.stats.lastSource === "miss") {
-          terrainFill = BL.terrainCache.fill(terrainController.signal)?.then(() => true, () => false);
+        if (first === scenes.hub && ctx.renderer.kind === "webgl2" && BL.terrainCache.stats.lastSource === "miss") {
+          terrainFill = BL.terrainCache.fill(terrainController.signal, !KEEP_HUB)?.then(() => true, () => false);
+          // It began during the script's download, so little of its build is left to wait for.
+          if (terrainFill && !TERRAIN_BESIDE) {
+            if (await terrainFill && !destroyed) await BL.terrainCache.prepare(terrainOptions, first.id, terrainController.signal);
+            terrainFill = null;
+          }
         }
       } catch { /* A rejected opt-in build uses the ordinary path unless this page was destroyed. */ }
       if (destroyed) { models.release(first.id, []); return; }

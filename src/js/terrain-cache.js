@@ -16,11 +16,11 @@
   // opens the hub and has least to spare. So a record's lists of `LIST` bytes and more go ahead of it, end to end, in
   // pieces of `PIECE` bytes, and the record goes last, with their places in it: until then there is nothing to read.
   const PIECE = 2 ** 21, LIST = 512;
-  const DB = "ooga-terrain-v1", STORE = "snapshots", LIMIT = 6, DB_TIMEOUT = 1500, READ_TIMEOUT = 4000, WRITE_TIMEOUT = 20000, FILL_TIMEOUT = 30000;
+  const DB = "ooga-terrain-v1", STORE = "snapshots", LIMIT = 6, DB_TIMEOUT = 1500, READ_TIMEOUT = 4000, WRITE_TIMEOUT = 20000, FILL_TIMEOUT = 30000, START_TIMEOUT = 8000;
   // `credit` is what the director's `bootCPU` adds for a restored island: the build CPU the Worker measured when it
   // stored the snapshot, less the restore's own, so a cached boot reports the same work as a direct one.
   const stats = { attempts: 0, hits: 0, misses: 0, workers: 0, stored: 0, failures: 0, cacheFailures: 0, lastSource: "", credit: 0 };
-  let pending = null, delivered = null, waiting = false, saving = Promise.resolve();
+  let pending = null, delivered = null, handed = null, waiting = false, saving = Promise.resolve();
   let cancelDelivery = null, early = null;
   // Lets go of an island nobody is waiting for, the head start of a page that opened another scene included.
   const discard = () => {
@@ -167,11 +167,13 @@
       cursor.continue();
     };
   });
-  const construct = (descriptor, key, options, signal, deliver = false) => new Promise((resolve, reject) => {
+  const construct = (descriptor, key, options, signal, deliver = false, handOver = false) => new Promise((resolve, reject) => {
     aborted(signal);
     const url = new URL(descriptor.url, location.origin);
     if (url.origin !== location.origin || !/^\/js\/terrain-worker-[0-9a-f]{16}\.js$/.test(url.pathname) || url.search || url.hash) throw new Error("Invalid terrain worker");
-    const worker = new Worker(url), timer = setTimeout(() => finish(new Error("Terrain build timed out")), FILL_TIMEOUT);
+    const worker = new Worker(url), late = () => finish(new Error("Terrain build timed out"));
+    // A page that waits for the Worker (`handOver`) gives its script this long to arrive and start, then builds for itself.
+    let timer = setTimeout(late, handOver ? START_TIMEOUT : FILL_TIMEOUT);
     stats.workers++;
     const cancel = () => { worker.postMessage({ cancelDelivery: key }); };
     if (deliver) cancelDelivery = cancel;
@@ -188,9 +190,12 @@
     worker.onmessage = event => {
       const message = event.data;
       if (message?.key !== key) return;
+      if (message.type === "started") { clearTimeout(timer); timer = setTimeout(late, FILL_TIMEOUT); return; }
       if (message.type === "built") {
         // The island comes ahead of its saving: the boot goes on with it, and the Worker lives until it answers for the store.
-        if (deliver && waiting && message.snapshot && Number.isFinite(message.cpu)) delivered = { key, build: descriptor.build, cpu: message.cpu, snapshot: message.snapshot };
+        if (deliver && waiting && message.snapshot && Number.isFinite(message.cpu)) delivered = { key, build: descriptor.build, cpu: message.cpu, snapshot: message.snapshot, handedOver: message.handedOver === true };
+        // Handed over, the island is the page's to store (`save`), and the Worker is done.
+        if (message.handedOver === true) { finish(null, true); return; }
         built = true; resolve(true);
         return;
       }
@@ -203,7 +208,7 @@
     worker.onmessageerror = () => finish(new Error("Terrain worker unavailable"));
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) onAbort();
-    else { try { worker.postMessage({ key, build: descriptor.build, options, deliver: !!deliver }); } catch (error) { finish(error); } }
+    else { try { worker.postMessage({ key, build: descriptor.build, options, deliver: !!deliver, handOver: !!handOver, tidy: !!handOver && typeof GestureEvent !== "undefined" }); } catch (error) { finish(error); } }
   });
   const valid = descriptor => !!descriptor && /^[0-9a-f]{64}$/.test(descriptor.build);
   const usable = descriptor => valid(descriptor) && typeof Worker === "function";
@@ -213,8 +218,9 @@
   const BESIDE = { walls: () => BL.rockGuides, tree: () => BL.characterVisibility.ground };
   const readBeside = key => Promise.all(Object.keys(BESIDE).map(name => read(`${key}:${name}`).catch(() => null)));
   // From the page's head: reads the saved island or, on a miss where the device `builds` in the background, starts the
-  // Worker. `prepare` takes the read and `fill` the Worker; a boot that wants another island ends both.
-  const start = (options, builds) => {
+  // Worker. `prepare` takes the read and `fill` the Worker; a boot that wants another island ends both. `handOver`, on a
+  // device that lets the hub go: the Worker gives its island up to the page and stops, so the two never hold one each.
+  const start = (options, builds, handOver = false) => {
     const descriptor = BL.terrainWorker;
     if (early || stats.attempts || !valid(descriptor)) return;
     options = normalize(options);
@@ -223,7 +229,7 @@
     entry.saved = read(key).then(saved => {
       if (saved || !builds || !usable(descriptor) || controller.signal.aborted) return saved;
       waiting = true;
-      entry.filling = construct(descriptor, key, options, controller.signal, true);
+      entry.filling = construct(descriptor, key, options, controller.signal, true, handOver);
       // `fill` answers for a failure; until it is asked there is nobody to tell.
       entry.filling.catch(() => {});
       return null;
@@ -261,6 +267,7 @@
           for (const record of beside) if (record?.build === descriptor.build) {
             try { BL.buildTasks.measure(() => BESIDE[record.key.slice(key.length + 1)]().adopt(island, record.snapshot)); } catch { await remove(record.key); }
           }
+          if (cached.handedOver) handed = { key, cpu: cached.cpu, snapshot: cached.snapshot };
           stats.credit = Math.max(0, cached.cpu - (BL.buildTasks.cpu - cpu));
           stats.hits++; stats.lastSource = "indexeddb"; return true;
         } catch { await remove(key); }
@@ -275,25 +282,27 @@
   };
   // After a boot miss, once: the Worker builds the island the boot waits for and stores it. Null when there is nothing
   // to fill or no Worker to do it.
-  const fill = (signal = null) => {
+  const fill = (signal = null, handOver = false) => {
     if (!pending || !usable(pending.descriptor)) return null;
     const { descriptor, key, options, begun } = pending;
     pending = null; waiting = true;
     const abort = () => begun.controller.abort(signal.reason);
     if (begun) { if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true }); }
-    return (begun?.filling || construct(descriptor, key, options, signal, true)).then(() => { stats.lastSource = "built"; }, error => {
+    return (begun?.filling || construct(descriptor, key, options, signal, true, handOver)).then(() => { stats.lastSource = "built"; }, error => {
       discard();
       if (!signal?.aborted) stats.failures++;
       throw error;
     });
   };
-  // The island this page built itself, stored as the Worker would have: nobody builds it a second time for that; and the
-  // what it worked out from it. Null when there is nothing to store: it was restored, or its scene has gone.
+  // The island this page built itself or was handed, stored as the Worker would have: nobody builds it a second time for
+  // that; and what it worked out from it. Null when there is nothing to store: it was restored, or its scene has gone.
   const save = options => {
     const descriptor = BL.terrainWorker;
     if (!valid(descriptor) || typeof BL.terrainPack?.pack !== "function") return null;
     options = normalize(options);
-    const key = keyOf(descriptor, options), unsaved = BL.terrain.takeUnsaved(options), writes = [];
+    const key = keyOf(descriptor, options), unsaved = BL.terrain.takeUnsaved(options), writes = [], given = handed;
+    handed = null;
+    if (given?.key === key) writes.push([key, given.cpu, given.snapshot]);
     if (unsaved) writes.push([key, unsaved.cpu, BL.terrainPack.pack(unsaved.state)]);
     for (const [name, maker] of Object.entries(BESIDE)) {
       const built = maker().takeUnsaved();

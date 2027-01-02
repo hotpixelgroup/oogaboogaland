@@ -3493,23 +3493,23 @@ const { autoQualityProbe } = (() => {
     const hubMemory = [0.25, 1, 2, 4].every(gb => !keepHub(gb) && !keepHub(gb, "auto", true)) && [8, 16, 32, undefined, 0, NaN].every(gb => keepHub(gb))
       && [8, 16].every(gb => keepHub(gb, "auto", true)) && [undefined, 0, NaN].every(gb => !keepHub(gb, "auto", true) && keepHub(gb, "keep", true))
       && keepHub(4, "keep") && !keepHub(32, "release");
-    // The island's background builder follows the keep rule, so a phone or a small device never holds two islands at
-    // once; every device reads and saves the island unless told not to.
-    const terrainCache = (memory, coarse, worker = null, name = "TERRAIN_WORKER") => runInNewContext(`${policy}\n${name}`, { DEVICE_MEMORY: memory, COARSE: coarse, params: new URLSearchParams(worker === null ? {} : { terrainworker: worker }) });
-    const cacheMemory = [0.25, 1, 2, 4].every(gb => !terrainCache(gb, false) && !terrainCache(gb, true)) && [8, 16].every(gb => terrainCache(gb, false) && terrainCache(gb, true))
-      && terrainCache(undefined, false) && !terrainCache(undefined, true) && terrainCache(4, true, "1") && !terrainCache(32, false, "0")
+    // Every device reads and saves the island and has it built in the background, unless told not to. The page builds
+    // beside that builder only where the hub is kept or the device reports 4 GiB; any other phone waits for it first.
+    const terrainCache = (memory, coarse, worker = null, name = "TERRAIN_BESIDE") => runInNewContext(`${policy}\n${name}`, { DEVICE_MEMORY: memory, COARSE: coarse, params: new URLSearchParams(worker === null ? {} : { terrainworker: worker }) });
+    const cacheMemory = [0.25, 1, 2].every(gb => !terrainCache(gb, false) && !terrainCache(gb, true)) && [4, 8, 16].every(gb => terrainCache(gb, false) && terrainCache(gb, true))
+      && terrainCache(undefined, false) && !terrainCache(undefined, true) && terrainCache(2, true, "1")
       && [undefined, 0.25, 4, 8].every(gb => [false, true].every(coarse => terrainCache(gb, coarse, null, "TERRAIN_CACHE") && terrainCache(gb, coarse, "1", "TERRAIN_CACHE") && !terrainCache(gb, coarse, "0", "TERRAIN_CACHE")));
-    // The head's early start keeps the same rules, so a page never starts a Worker its director would not.
+    // The head's early start keeps the director's keep rule: a Worker gives its island up wherever the hub is let go.
     const starter = readFileSync(new URL("../src/js/terrain-start.js", import.meta.url), "utf8");
     const starts = (deviceMemory, coarse, query = {}) => {
       let started = "none";
-      const BL = { terrainCache: { start: (options, builds) => { started = builds ? "worker" : "read"; } }, terrainWorker: { options: {} } };
+      const BL = { terrainCache: { start: (options, builds, handOver) => { started = !builds ? "read" : handOver ? "hands over" : "keeps"; } }, terrainWorker: { options: {} } };
       runInNewContext(starter, { window: { BL, matchMedia: () => ({ matches: coarse }) }, navigator: { deviceMemory }, location: { search: `?${new URLSearchParams(query)}` }, URLSearchParams });
       return started;
     };
     const earlyRule = [undefined, 0, 2, 4, 8, 16].every(gb => [false, true].every(coarse => [null, "0", "1"].every(worker =>
-      starts(gb, coarse, worker === null ? {} : { terrainworker: worker }) === (worker === "0" ? "none" : terrainCache(gb, coarse, worker) ? "worker" : "read"))))
-      && starts(16, false, { hubcache: "release" }) === "read" && starts(2, false, { hubcache: "keep" }) === "worker" && starts(16, false, { scene: "race" }) === "none" && starts(16, false, { canvas2d: "1" }) === "none";
+      starts(gb, coarse, worker === null ? {} : { terrainworker: worker }) === (worker === "0" ? "none" : keepHub(gb, "auto", coarse) ? "keeps" : "hands over"))))
+      && starts(16, false, { hubcache: "release" }) === "hands over" && starts(2, false, { hubcache: "keep" }) === "keeps" && starts(16, false, { scene: "race" }) === "none" && starts(16, false, { canvas2d: "1" }) === "none";
     const opening = source.slice(source.indexOf("  const COARSE ="), source.indexOf("  const $ ="));
     const initial = (deviceMemory, coarse = false) => runInNewContext(`${opening}\nINITIAL_QUALITY`, { navigator: { deviceMemory }, window: { matchMedia: () => ({ matches: coarse }) }, params: new URLSearchParams() });
     const create = (quality = "high", renderedFrames = 100, deviceMemory) => {
@@ -70005,6 +70005,7 @@ const terrainCacheChecks = async () => {
     class Worker { constructor() { workers.push(this); } postMessage(m) {
       if (m.cancelDelivery) return;
       this.sent = m;
+      if (m.handOver) { later(() => { this.onmessage?.({ data: { type: "started", key: m.key } }); this.onmessage?.({ data: { type: "built", key: m.key, cpu: 1200, snapshot: { from: "worker" }, handedOver: true } }); }); return; }
       if (m.deliver) later(() => this.onmessage?.({ data: { type: "built", key: m.key, cpu: 1200, snapshot: {} } }));
       later(() => later(() => this.onmessage?.({ data: { type: "stored", key: m.key } }))); } terminate() { this.ended = true; } }
     let cpu = 0, restored = 0, reads = 0, built = null, walls = null, tree = null, taken = null;
@@ -70047,6 +70048,18 @@ const terrainCacheChecks = async () => {
       early && missed === false && taken === true && cold.workers.length === 1 && cold.workers[0].sent.deliver === true && cold.restored() === 1 && stored
         && warmed === true && warm.workers.length === 0 && warm.reads() === 3 && mismatch === false && dropped && ended && other.workers.length === 2 && other.workers[1].sent.key === `${build}:${JSON.stringify({ seed: 2, roofHole: null })}`,
       JSON.stringify({ early, missed, taken, workers: cold.workers.length, stats: cold.cache.stats, warmed, reads: warm.reads(), mismatch, dropped, ended, others: other.workers.length }));
+  }
+  // A phone's Worker gives its island up and ends; the page stores that one itself, once, when it is idle.
+  {
+    const givenRecords = new Map(), given = boot(givenRecords);
+    given.cache.start(options, true, true);
+    const first = await given.cache.prepare(options, "hub") || await given.cache.fill().then(() => given.cache.prepare(options, "hub"));
+    const ended = given.workers[0]?.ended === true, unsaved = !givenRecords.has(key);
+    await given.cache.save(options);
+    const saved = givenRecords.get(key), twice = given.cache.save(options);
+    record("terrain cache: a Worker that hands its island over is ended at once, and the page stores that island itself, once (rule: a phone held the Worker's island beside its own)",
+      first === true && given.workers.length === 1 && given.workers[0].sent.handOver === true && ended && unsaved && given.taken()?.from === "worker" && saved?.cpu === 1200 && saved.build === build && twice === null,
+      JSON.stringify({ first, workers: given.workers.length, ended, unsaved, cpu: saved?.cpu, stats: given.cache.stats }));
   }
   const records = new Map(), miss = boot(records);
   const missed = await miss.cache.prepare(options, "hub"), started = miss.workers.length, filling = miss.cache.fill();
@@ -70130,21 +70143,25 @@ const terrainWaitChecks = async () => {
     if (open) await boot;
     return { open, now, built, restored };
   };
+  const tag = readFileSync(join(root, "scripts/site.mjs"), "utf8").match(/<script (\w+) src="\$\{terrainStart\}"><\/script>/);
+  record("terrain cache: the page's head runs its early start as a deferred script (regression: Safari holds an async one until every deferred script has run, so the island waited for the whole game's script)", tag?.[1] === "defer", String(tag?.[0]));
   const late = await boot(2500), slower = await boot(6000), failed = await boot(300, false), silent = await boot(Infinity);
   record("terrain cache: boot takes the island its Worker finishes seconds later instead of building it twice, builds at once when the Worker fails and still opens when it never answers",
     from > 0 && [late, slower].every(r => r.open && r.restored === 1 && r.built === 0) && failed.open && failed.now === 300 && failed.built === 1 && failed.restored === 0
       && silent.open && silent.built === 1 && silent.now <= 10000, JSON.stringify({ late, slower, failed, silent }));
   // The Worker itself, its storage working or refusing: a boot that waited is owed the island either way.
-  const worker = async (stores, deliver) => {
-    const posts = [], self = { postMessage: m => posts.push(m), close() {} }, build = "a".repeat(64), options = { seed: 1, roofHole: null };
+  const worker = async (stores, deliver, handOver = false) => {
+    const posts = [], given = [], self = { postMessage: (m, list) => { posts.push(m); if (list) given.push(...list); }, close() {} }, build = "a".repeat(64), options = { seed: 1, roofHole: null };
     let before = -1;
     self.BL = { terrain: { islandSnapshotSteps: () => ({ next: () => ({ done: true, value: {} }) }) }, models: { withScope: (scope, work) => work() },
-      terrainPack: { pack: () => ({ packed: new Uint8Array(4) }) }, terrainCache: { write: async () => { before = posts.length; if (!stores) throw new Error("Storage refused"); } } };
+      terrainPack: { pack: () => { const packed = new Uint8Array(4); return { packed, nested: [{ packed, more: new Float32Array(2) }] }; } }, terrainCache: { write: async () => { before = posts.length; if (!stores) throw new Error("Storage refused"); } } };
     runInNewContext(readFileSync(join(root, "src/js/terrain-worker.js"), "utf8"), { self, window: self, performance, setTimeout });
-    await self.onmessage({ data: { key: `${build}:${JSON.stringify(options)}`, build, options, deliver } });
-    return { types: posts.map(post => post.type).join(), islands: posts.filter(post => post.snapshot).length, first: !!posts[0].snapshot, before };
+    await self.onmessage({ data: { key: `${build}:${JSON.stringify(options)}`, build, options, deliver, handOver } });
+    return { types: posts.map(post => post.type).join(), given: given.length, islands: posts.filter(post => post.snapshot).length, first: !!posts[0].snapshot, before };
   };
-  const kept = await worker(true, true), refused = await worker(false, true), idle = await worker(false, false);
+  const kept = await worker(true, true), refused = await worker(false, true), idle = await worker(false, false), given = await worker(true, true, true);
+  record("terrain cache: a Worker asked to hand its island over gives every buffer under it once, whole, and stores nothing",
+    given.types === "started,built" && given.given === 2 && given.before === -1 && kept.given === 0, JSON.stringify({ given, kept }));
   record("terrain cache: a Worker hands its island to a waiting boot before it starts saving it, so storage that is slow or refuses costs that boot nothing, and reports a failure when nobody is waiting",
     kept.types === "built,stored" && refused.types === "built,error" && [kept, refused].every(r => r.first && r.islands === 1 && r.before === 1)
       && idle.types === "error" && idle.islands === 0, JSON.stringify({ kept, refused, idle }));
