@@ -605,16 +605,16 @@
   // ---- Hats ----
   // Does a hat enclose the head? Every point of the head from the hat's lowest edge up, carried into the hat's frame:
   // where the hat has a wall at the point's height in its direction from the hat's axis, the point must be inside it by
-  // `margin`; where it has none (below its rim that way), the hat must still be over it.
+  // `margin`; where it has none (below its rim that way), the hat must still be over it. The first point outside answers.
   const hatTris = new WeakMap();
   const encloses = (hatGeo, headGeo, pos, s, margin = 0.01) => { let T = hatTris.get(hatGeo); if (!T) { T = []; const G = hatGeo.verts; for (const f of hatGeo.faces) for (let k = 1; k + 1 < f.i.length; k++) T.push([f.i[0], f.i[k], f.i[k + 1]].map((n) => [G[n * 3], G[n * 3 + 1], G[n * 3 + 2]])); hatTris.set(hatGeo, T); }
     const hb = boundsOf(hatGeo), G = hatGeo.verts, mid = (hb.min[1] + hb.max[1]) / 2; let cz0 = 1e9, cz1 = -1e9; for (let i = 0; i < G.length; i += 3) if (G[i + 1] > mid) { cz0 = Math.min(cz0, G[i + 2]); cz1 = Math.max(cz1, G[i + 2]); }
-    const ax = [0, (cz0 + cz1) / 2], V = headGeo.verts; let bad = 0;
+    const ax = [0, (cz0 + cz1) / 2], V = headGeo.verts;
     for (let i = 0; i < V.length; i += 3) { const q = [(V[i] - pos[0]) / s, (V[i + 1] - pos[1]) / s, (V[i + 2] - pos[2]) / s]; if (q[1] < hb.min[1] + 0.01) continue;
       let up = false, out = 0; const d = [q[0] - ax[0], 0, q[2] - ax[1]], l = Math.hypot(d[0], d[2]) || 1, dir = [d[0] / l, 0, d[2] / l], o = [ax[0], q[1], ax[1]];
       for (const t of T) { if (t[0][1] < q[1] && t[1][1] < q[1] && t[2][1] < q[1]) continue; if (!up && rayHit(q, [0, 1, 0], t) > 0) up = true; const k = rayHit(o, dir, t); if (k > out) out = k; }
-      const miss = out > 0 ? Math.max(0, l + margin / s - out) : up ? 0 : 1; if (miss > 0) bad++; }
-    return bad; };
+      if (out > 0 ? l + margin / s - out > 0 : !up) return false; }
+    return true; };
   // A hat on the new head: its lowest edge just above the brow (BROW, the top of the eyes being 0.45 in the head's frame),
   // its crown (the hat's upper half, so a cap's peak is left out) centred over the head there front to back, and the
   // smallest size from SNUG up, 3% at a time, that encloses the head. Cached by hat and head.
@@ -623,23 +623,27 @@
   // changed one) is fitted as before.
   // HATS-BEGIN
   const HATS = {
-    "1572:1892.2708:386.2677|9624:9759.9776:336.2238": [0.9689637095071122,0,-0.08975066119018194,0.0960921774295733],
-    "2424:3434.2404:349.0868|9624:9759.9776:336.2238": [0.9133412286804714,0,0.005851671496948874,0.06559727912248557],
-    "2820:3966.5643:428.6844|9624:9759.9776:336.2238": [0.9407414655408856,0,-0.016751575215354253,0.05952003972867406],
-    "768:706.1088:132.4177|9624:9759.9776:336.2238": [0.8114918520100001,0,0.03367948139449989,0.10554048887940004],
+    "4164:6591.4328:1554.3553|9624:9759.9776:336.2238": [1.0279735994160955,0,-0.12444847645666413,0.06727705381643402],
+    "3864:5315.2985:641.6187|9624:9759.9776:336.2238": [0.9133412286804714,0,0.005851671496948874,0.06559727912248557],
+    "6084:9397.8891:1093.0587|9624:9759.9776:336.2238": [0.9407414655408856,0,-0.016751575215354253,0.05287635621027051],
+    "2712:3065.4214:632.2137|9624:9759.9776:336.2238": [0.9133412286804714,0,-0.02233767577425938,0.06388797137665593],
     "348:61.1200:3.6874|9624:9759.9776:336.2238": [0.9407414655408856,0,0.49881482931081766,0.10484107305910355],
     "792:93.3400:29.8982|9624:9759.9776:336.2238|0.05": [0.8867390569713315,0,0.4566021717091399,0.1985669528485666]
   };
   // HATS-END
-  const print = (geo) => { const V = geo.verts; let a = 0, b = 0; for (let i = 0; i < V.length; i += 3) { a += V[i] + V[i + 1] * 3 + V[i + 2] * 7; b += V[i + 1] * V[i + 1]; } return V.length + ":" + a.toFixed(4) + ":" + b.toFixed(4); };
+  // Read in single precision, so a geometry prints the same before and after it is packed.
+  const print = (geo) => { const V = geo.verts; let a = 0, b = 0; for (let i = 0; i < V.length; i += 3) { const x = Math.fround(V[i]), y = Math.fround(V[i + 1]), z = Math.fround(V[i + 2]); a += x + y * 3 + z * 7; b += y * y; } return V.length + ":" + a.toFixed(4) + ":" + b.toFixed(4); };
   const BROW = 0.48, SNUG = 0.7, hatFits = new WeakMap();
+  const hatKey = (headGeo, geometry, drop) => print(geometry) + "|" + print(headGeo) + (drop ? "|" + drop : "");
+  // Whether a hat's fit is ready-made: the suite asks, since a hat changed without a new bake is fitted in the game, seconds on a phone.
+  const hatBaked = (geometry, drop = 0) => hatKey(ref("ape").head.geometry, geometry, drop) in HATS;
   const hatFit = (headGeo, geometry, drop = 0) => { let per = hatFits.get(geometry); if (!per) hatFits.set(geometry, per = new WeakMap()); let fits = per.get(headGeo); if (!fits) per.set(headGeo, fits = {}); let fit = fits[drop]; if (fit) return fit;
-    const baked = HATS[print(geometry) + "|" + print(headGeo) + (drop ? "|" + drop : "")]; if (baked) { fit = fits[drop] = { s: baked[0], pos: [baked[1], baked[2], baked[3]] }; return fit; }
+    const baked = HATS[hatKey(headGeo, geometry, drop)]; if (baked) { fit = fits[drop] = { s: baked[0], pos: [baked[1], baked[2], baked[3]] }; return fit; }
     const hb = boundsOf(geometry), V = geometry.verts, mid = (hb.min[1] + hb.max[1]) / 2; let cz0 = 1e9, cz1 = -1e9;
     for (let i = 0; i < V.length; i += 3) if (V[i + 1] > mid) { cz0 = Math.min(cz0, V[i + 2]); cz1 = Math.max(cz1, V[i + 2]); }
     const crownZ = (cz0 + cz1) / 2, H = headGeo.verts; let z0 = 1e9, z1 = -1e9; for (let i = 0; i < H.length; i += 3) if (H[i + 1] >= BROW) { z0 = Math.min(z0, H[i + 2]); z1 = Math.max(z1, H[i + 2]); }
     const headZ = (z0 + z1) / 2, posOf = (s) => [0, BROW - drop - hb.min[1] * s, headZ - crownZ * s];
-    let s = SNUG, k = 0; while (encloses(geometry, headGeo, posOf(s), s) && k++ < 30) s *= 1.03;
+    let s = SNUG, k = 0; while (!encloses(geometry, headGeo, posOf(s), s) && k++ < 30) s *= 1.03;
     fit = fits[drop] = { s, pos: posOf(s) }; return fit; };
 
   // What sat on the old head's face (the Ember Den's sunglasses and earpiece), on the new one's: the old eye line
@@ -961,5 +965,5 @@
   const box = (form, bone) => boundsOf(ref(form)[bone].geometry);
   // An unclipped look's rig with its pieces on, off any body (the suite's reflection check).
   const look = (key, outlines) => { const r = rig(key, outlines, () => null); dressUp(r, () => null); return r; };
-  BL.clankerDress = { attach, look, lean, print, prepareNow, prepareSteps, prepareLean, leanSteps, leanRangeSteps, outfitSteps, FACE, OUTFITS, SUITS, jacketColor: (name) => JACKETS[name][0], FIST, painted, clipped, wrap, belt, tie, front, labKit, zipper, visor, hatFit, surface, ref, box, formOf };
+  BL.clankerDress = { attach, look, lean, print, prepareNow, prepareSteps, prepareLean, leanSteps, leanRangeSteps, outfitSteps, FACE, OUTFITS, SUITS, jacketColor: (name) => JACKETS[name][0], FIST, painted, clipped, wrap, belt, tie, front, labKit, zipper, visor, hatFit, hatKey, hatBaked, surface, ref, box, formOf };
 })();

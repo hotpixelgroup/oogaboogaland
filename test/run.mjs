@@ -27669,6 +27669,11 @@ const sharedPanelGameplay = { name: "shared panel gameplay", why: "regression: a
   }
 
 } };
+// A hat or head changed without scripts/clanker/hats.mjs is fitted in the game on every visit: two seconds of a phone's arcade entry.
+const hatsBaked = (room, hats) => ({ name: room + " hats ready-made", why: "regression: the staff's hats were redrawn and their fits not baked again, so every visit to the arcade fitted them anew, 2.2 s of a phone's entry", run: async (b) => {
+  const rows = await b.evaluate(`(() => { const D = BL.clankerDress; return (${hats}).map(([name, hat, drop]) => [name, D.hatBaked(hat, drop)]); })()`);
+  record(room + ": every gorilla's hat has its ready-made fit", rows.length > 0 && rows.every(([, baked]) => baked), JSON.stringify(rows));
+} });
 for (const mobile of [false, true]) {
   const opts = mobile ? { w: 390, h: 844, mobile: true } : {};
   scene("arcade", { label: "shared panel travel", opts, steps: [sharedPanelTravel] });
@@ -45641,7 +45646,7 @@ const arcadePackedFurnishings = { name: "arcade packed furnishings", why: "regre
   record("arcade packed furnishings: the hall's still meshes are typed lists on both visits and in a machine's room between them, none read back into objects", hall.plain === 0 && again.plain === 0 && machine.plain < 60000 && [hall, machine, again].every((r) => r.rebuilt === 0)
     && hall.packed > 3e5 && again.packed > 3e5 && machine.scene === "skee" && machine.packed > 1e5 && again.scene === "arcade", JSON.stringify({ hall, machine, again }));
 } };
-scene("arcade", { label: "doors on a phone", query: "character=portlandhodl&hubcache=release", opts: PHONE_SIZE, steps: [arcadePackedFurnishings, { name: "Doors on a phone", why: "regression: standing by the hall's doors, where a visitor arrives, a phone built the whole island beside the hall and held both at once", run: async b => {
+scene("arcade", { label: "doors on a phone", query: "character=portlandhodl&hubcache=release", opts: PHONE_SIZE, steps: [hatsBaked("arcade", `[0, 1, 2, 3].map((i) => ["staff " + i, BL.arcadeModels.staffHat(i), 0])`), arcadePackedFurnishings, { name: "Doors on a phone", why: "regression: standing by the hall's doors, where a visitor arrives, a phone built the whole island beside the hall and held both at once", run: async b => {
   const result = await b.evaluate(`(async () => {
     const B = __ooga, H = BL.scenes.hub, steps = H.buildSteps, rows = [];
     const settle = async done => { const end = performance.now() + 60000; while (!done() && performance.now() < end) await new Promise(r => setTimeout(r, 50)); return done(); };
@@ -48546,7 +48551,7 @@ const denPackedFurnishings = { name: "den packed furnishings", why: "regression:
   })()`);
   record("den packed furnishings: the still furnishings and the templates kept beside them are typed lists, none read back into objects", r.packed > 1e6 && r.plain < 8000 && r.rebuilt === 0 && r.kept, JSON.stringify(r));
 } };
-scene("poker", { label: "den pictures", query: "character=portlandhodl", opts: { ...PHONE_SIZE, initScript: TEXTURE_LEDGER + ";" + CANVAS_LEDGER }, steps: [denPackedFurnishings, { name: "Den pictures on a phone", why: "regression: Ember Den painted the pictures of every hall while it opened, about 50 MB of canvases a phone held for halls not yet seen, and kept a seen picture's canvas beside its texture", run: async b => {
+scene("poker", { label: "den pictures", query: "character=portlandhodl", opts: { ...PHONE_SIZE, initScript: TEXTURE_LEDGER + ";" + CANVAS_LEDGER }, steps: [hatsBaked("den", `[["Santa hat", BL.pokerHoliday.santaHat(), BL.pokerHoliday.SANTA_DROP]]`), denPackedFurnishings, { name: "Den pictures on a phone", why: "regression: Ember Den painted the pictures of every hall while it opened, about 50 MB of canvases a phone held for halls not yet seen, and kept a seen picture's canvas beside its texture", run: async b => {
   const result = await b.evaluate(`(async () => {
     const live = window.__textures, root = BL.scenes.poker.root, R = __ooga.renderer;
     const until = async (test, turns = 900) => { for (let i = 0; i < turns && !test(); i++) { __ooga.advance(1 / 30, 1 / 30); await new Promise(done => setTimeout(done, 16)); } return !!test(); };
@@ -53918,7 +53923,7 @@ const heldPictures = (id, limit) => ({ name: `${id} held pictures`, why: "regres
   })()`);
   record(`${id} on a phone: signs, screens and boards wait to be painted and keep no canvas`, r.later > 0 && r.mb < limit, JSON.stringify(r));
 } });
-scene("factory", { query: "pos=0&character=portlandhodl", opts: PHONE_SIZE, steps: [phone("factory", { required: ["#joy-move", "#act", PHONE_LEAVE] }), heldPictures("factory", 10), factoryGreeter, kioskPhone] });
+scene("factory", { query: "pos=0&character=portlandhodl", opts: PHONE_SIZE, steps: [hatsBaked("factory", `[["hard hat", BL.factoryModels.hardHat(), 0]]`), phone("factory", { required: ["#joy-move", "#act", PHONE_LEAVE] }), heldPictures("factory", 10), factoryGreeter, kioskPhone] });
 // The Film Archive terminal's two frames blink between each other, each painted when it is first drawn.
 const archiveYears = { name: "hangar archive years", why: "regression: the Film Archive's two blinking frames, painted when first drawn, each read the feed for itself, so a reading landing between the two left them showing different years", run: async (b) => {
   const r = JSON.parse(await b.evaluate(`(() => {
